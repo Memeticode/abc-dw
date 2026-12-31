@@ -1322,7 +1322,7 @@ public abstract class DataTransformationContractTests(SqlEngineFixture engine) :
         var (orders, sales) = await RegisterSalesAsync();
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RemoveAsync(orders.Source.Id, "orders"));
+            () => Databases.RemoveAsync(orders.Source.Id, "orders"));
 
         Assert.Contains($"view transform.v_input_{sales.Id} reads it", refusal.Message);
         Assert.Empty(await Transformations.GetProblemsAsync(sales.Id));

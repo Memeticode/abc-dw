@@ -23,6 +23,8 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
 
     private DataSourceController Sources => new(Controller);
 
+    private DatabaseSourceController Databases => new(Controller);
+
     private static readonly SqlObjectName Items = new("public", "items");
 
     /// <summary>
@@ -57,7 +59,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     private async Task<DataSource> CreateSourceAsync(string? database = null)
     {
         var source = SourceOn(database);
-        await Sources.CreateAsync(source);
+        await Databases.CreateAsync(source);
         return source;
     }
 
@@ -65,7 +67,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     private async Task<DataSource> RegisterItemsAsync()
     {
         var source = await CreateSourceAsync();
-        await Sources.RegisterAsync(source.Id, "items", Items, [new("id"), new("label")]);
+        await Databases.RegisterAsync(source.Id, "items", Items, [new("id"), new("label")]);
         return source;
     }
 
@@ -78,7 +80,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var source = SourceOn();
 
-        await Sources.CreateAsync(source, new SqlContext { User = "ada" });
+        await Databases.CreateAsync(source, new SqlContext { User = "ada" });
 
         var read = await Sources.GetAsync(source.Id);
         Assert.Equal(_connection.Id, read!.ConnectionId);
@@ -100,7 +102,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.Schema)));
         Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.LinkedSchema)));
 
-        var state = await Sources.GetStateAsync(source.Id);
+        var state = await Databases.GetStateAsync(source.Id);
         Assert.True(state.Reached, state.Error);
         Assert.Empty(state.Problems);
     }
@@ -111,7 +113,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = SourceOn();
 
         var preview = await Controller.QueryAsync(
-            new PreviewBatchQuery((await Sources.PlanCreateAsync(source)).Commands));
+            new PreviewBatchQuery((await Databases.PlanCreateAsync(source)).Commands));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
         Assert.Equal(
@@ -134,13 +136,13 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var unknown = SqlEngineFixture.Unique("pg");
         var noConnection = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.CreateAsync(new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = unknown, Database = _remote }));
+            () => Databases.CreateAsync(new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = unknown, Database = _remote }));
         Assert.Equal($"Connection '{unknown}' does not exist.", noConnection.Message);
 
         // A link of the name the source's link would have is someone else's.
         var taken = SourceOn();
         await Controller.ExecuteAsync(new CopyLinkCommand(_connection.Link, taken.Link, _remote));
-        var linkTaken = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(taken));
+        var linkTaken = await Assert.ThrowsAsync<InvalidOperationException>(() => Databases.CreateAsync(taken));
         Assert.Equal(
             $"Data source '{taken.Id}' cannot be created because the database already has a link named source_{taken.Id}.",
             linkTaken.Message);
@@ -148,7 +150,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         // So is a schema of the name its second schema would have.
         var schemaTaken = SourceOn();
         await Controller.ExecuteAsync(new CreateSchemaCommand(schemaTaken.LinkedSchema));
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(schemaTaken));
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Databases.CreateAsync(schemaTaken));
         Assert.Equal(
             $"Data source '{schemaTaken.Id}' cannot be created because schema remote_{schemaTaken.Id}, which would " +
             "be its own, already exists.",
@@ -176,7 +178,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
             $"Database {_remote} on {postgres.ServerAddress}:5432 is already registered as data source '{source.Id}'.";
 
         var again = SourceOn();
-        var same = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(again));
+        var same = await Assert.ThrowsAsync<InvalidOperationException>(() => Databases.CreateAsync(again));
         Assert.Equal(message, same.Message);
 
         // Another login on the same server reaches the same database.
@@ -184,14 +186,14 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var connection = ConnectionTo(SqlEngineFixture.Unique("pg"), postgres.ServerAddress, other.Name);
         await Connections.CreateAsync(connection, new SqlSecret(other.Password));
         var through = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = _remote };
-        var elsewhere = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.PlanCreateAsync(through));
+        var elsewhere = await Assert.ThrowsAsync<InvalidOperationException>(() => Databases.PlanCreateAsync(through));
         Assert.Equal(message, elsewhere.Message);
         Assert.Null(await Sources.GetAsync(again.Id));
 
         // The other databases of the server are sources of their own, and a dropped source lets go of its database.
         await CreateSourceAsync(SqlEngineFixture.Unique("other"));
-        await Sources.DropAsync(source.Id);
-        await Sources.CreateAsync(through);
+        await Databases.DropAsync(source.Id);
+        await Databases.CreateAsync(through);
         Assert.Equal(_remote, (await Sources.GetAsync(through.Id))!.Database);
     }
 
@@ -203,7 +205,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var password = new SqlSecret(_reader.Password);
         await Connections.CreateAsync(ConnectionTo(id, "elsewhere.invalid"), password);
         var there = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = id, Database = _remote };
-        await Sources.CreateAsync(there);
+        await Databases.CreateAsync(there);
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Connections.ChangeAsync(ConnectionTo(id, postgres.ServerAddress)));
@@ -217,9 +219,9 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
 
         // Going to a third server is no clash, and with the first source gone neither is this one.
         await Connections.ChangeAsync(ConnectionTo(id, "another.invalid"));
-        await Sources.DropAsync(here.Id);
+        await Databases.DropAsync(here.Id);
         await Connections.ChangeAsync(ConnectionTo(id, postgres.ServerAddress));
-        Assert.True((await Sources.GetStateAsync(there.Id)).Reached);
+        Assert.True((await Databases.GetStateAsync(there.Id)).Reached);
     }
 
     [Fact]
@@ -232,8 +234,8 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
 
         await Connections.ChangeAsync(_connection, new SqlSecret(_reader.Password));
 
-        Assert.True((await Sources.GetStateAsync(source.Id)).Reached);
-        Assert.True((await Sources.GetStateAsync(twin.Id)).Reached);
+        Assert.True((await Databases.GetStateAsync(source.Id)).Reached);
+        Assert.True((await Databases.GetStateAsync(twin.Id)).Reached);
     }
 
     [Fact]
@@ -242,13 +244,13 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await RegisterItemsAsync();
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "labels", Items, [new("label")]));
+            () => Databases.RegisterAsync(source.Id, "labels", Items, [new("label")]));
 
         Assert.Equal(
             $"public.items in database {_remote} is already registered as dataset 'items' of data source '{source.Id}'.",
             refusal.Message);
         var other = await CreateSourceAsync(await postgres.CreateDatabaseWithItemsAsync(_reader.Name));
-        await Sources.RegisterAsync(other.Id, "items", Items, [new("id")]);
+        await Databases.RegisterAsync(other.Id, "items", Items, [new("id")]);
         Assert.NotNull(await Sources.GetDatasetAsync(other.Id, "items"));
     }
 
@@ -259,13 +261,13 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
 
         var source = await CreateSourceAsync(nowhere);
 
-        var state = await Sources.GetStateAsync(source.Id);
+        var state = await Databases.GetStateAsync(source.Id);
         Assert.False(state.Reached);
         Assert.Contains($"database \"{nowhere}\" does not exist", state.Error);
         Assert.Empty(state.Problems);
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.GetRegistrableRelationsAsync(source));
+            () => Databases.GetRegistrableRelationsAsync(source));
         Assert.StartsWith($"Database {nowhere} on {postgres.ServerAddress} could not be read.", refusal.Message);
     }
 
@@ -274,9 +276,9 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var linked = await CreateSourceAsync();
         var local = new DataSource { Id = SqlEngineFixture.Unique("src") };
-        await Sources.CreateAsync(local);
+        await Databases.CreateAsync(local);
 
-        var state = await Sources.GetStateAsync(local.Id);
+        var state = await Databases.GetStateAsync(local.Id);
         Assert.True(state.Reached);
         Assert.Empty(state.Problems);
 
@@ -295,7 +297,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
 
         // Someone repoints the link behind AbcDw's back.
         await postgres.ExecuteAsync($"ALTER SERVER \"{source.Link}\" OPTIONS (SET dbname '{postgres.DatabaseName}')");
-        var repointed = await Sources.GetStateAsync(source.Id);
+        var repointed = await Databases.GetStateAsync(source.Id);
         Assert.True(repointed.Reached, repointed.Error);
         var target = $"{postgres.ServerAddress}:5432, database";
         Assert.Equal(
@@ -307,7 +309,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
             repointed.Problems);
 
         await postgres.ExecuteAsync($"DROP SERVER \"{source.Link}\" CASCADE");
-        var missing = await Sources.GetStateAsync(source.Id);
+        var missing = await Databases.GetStateAsync(source.Id);
         Assert.False(missing.Reached);
         Assert.Equal("The database could not be tried, because the source's link is missing.", missing.Error);
         Assert.Equal([$"Its link, source_{source.Id}, is missing from the database."], missing.Problems);
@@ -318,11 +320,11 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var source = await RegisterItemsAsync();
 
-        var withDataset = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.DropAsync(source.Id));
+        var withDataset = await Assert.ThrowsAsync<InvalidOperationException>(() => Databases.DropAsync(source.Id));
         Assert.Equal($"Data source '{source.Id}' still has 1 dataset. Remove them first.", withDataset.Message);
 
-        await Sources.RemoveAsync(source.Id, "items");
-        var preview = await Controller.QueryAsync(new PreviewBatchQuery((await Sources.PlanDropAsync(source.Id)).Commands));
+        await Databases.RemoveAsync(source.Id, "items");
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery((await Databases.PlanDropAsync(source.Id)).Commands));
         Assert.Equal(
             [
                 $"Drop schema source_{source.Id} if it exists",
@@ -334,7 +336,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
             ],
             preview.Steps.Select(step => step.Description));
 
-        await Sources.DropAsync(source.Id);
+        await Databases.DropAsync(source.Id);
 
         Assert.Null(await Sources.GetAsync(source.Id));
         Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.Schema)));
@@ -379,11 +381,11 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var link = await Controller.QueryAsync(new GetLinkQuery(source.Link));
         Assert.Equal(other.Name, link!.User);
         Assert.Equal(_remote, link.Database);
-        Assert.Empty((await Sources.GetStateAsync(source.Id)).Problems);
+        Assert.Empty((await Databases.GetStateAsync(source.Id)).Problems);
 
         // The first login is taken away, so the dataset reads only with the new password.
         await postgres.ExecuteAsync($"ALTER ROLE \"{_reader.Name}\" NOLOGIN");
-        var state = await Sources.GetStateAsync(source.Id);
+        var state = await Databases.GetStateAsync(source.Id);
         Assert.True(state.Reached, state.Error);
         Assert.Empty(await Sources.GetProblemsAsync((await Sources.GetDatasetAsync(source.Id, "items"))!));
     }
@@ -403,8 +405,8 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Equal(
             $"Connection '{_connection.Id}' is still used by data sources {names}. Drop them first.", two.Message);
 
-        await Sources.DropAsync(first.Id);
-        await Sources.DropAsync(second.Id);
+        await Databases.DropAsync(first.Id);
+        await Databases.DropAsync(second.Id);
         await Connections.DropAsync(_connection.Id);
         Assert.Null(await Connections.GetAsync(_connection.Id));
     }
@@ -419,20 +421,20 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         await postgres.ExecuteAsync($"CREATE SCHEMA \"{here}\"; CREATE TABLE \"{here}\".orders (id integer)");
         var source = await CreateSourceAsync();
 
-        var relations = await Sources.GetRegistrableRelationsAsync(source);
+        var relations = await Databases.GetRegistrableRelationsAsync(source);
 
         Assert.Equal(
             ["public.item_labels:View", "public.items:Table"],
             relations.Select(relation => $"{relation.Name.Schema}.{relation.Name.Name}:{relation.Kind}"));
 
-        var columns = await Sources.GetRelationColumnsAsync(source, Items);
+        var columns = await Databases.GetRelationColumnsAsync(source, Items);
         Assert.Equal(["id:Int32:False", "label:String:True"],
             columns!.Select(column => $"{column.Name}:{column.Column!.DataKind}:{column.Column.IsNullable}"));
-        Assert.Null(await Sources.GetRelationColumnsAsync(source, new SqlObjectName("public", "nothing")));
+        Assert.Null(await Databases.GetRelationColumnsAsync(source, new SqlObjectName("public", "nothing")));
 
         // A name that is one of AbcDw's own schemas here is just a schema there.
         await RemoteAsync("CREATE SCHEMA warehouse; CREATE TABLE warehouse.stock (id integer)");
-        Assert.NotNull(await Sources.GetRelationColumnsAsync(source, new SqlObjectName("warehouse", "stock")));
+        Assert.NotNull(await Databases.GetRelationColumnsAsync(source, new SqlObjectName("warehouse", "stock")));
     }
 
     // Datasets
@@ -442,7 +444,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var source = await CreateSourceAsync();
 
-        await Sources.RegisterAsync(source.Id, "items", Items, [new("id"), new("label")], context: new SqlContext { User = "ada" });
+        await Databases.RegisterAsync(source.Id, "items", Items, [new("id"), new("label")], context: new SqlContext { User = "ada" });
 
         var dataset = await Sources.GetDatasetAsync(source.Id, "items");
         Assert.Equal(Items, dataset!.BackingRelation);
@@ -473,7 +475,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
     {
         var source = await CreateSourceAsync();
 
-        var plan = await Sources.PlanRegisterAsync(source.Id, "items", Items, [new("label"), new("id")]);
+        var plan = await Databases.PlanRegisterAsync(source.Id, "items", Items, [new("label"), new("id")]);
         var preview = await Controller.QueryAsync(new PreviewBatchQuery(plan.Commands));
 
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
@@ -504,7 +506,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await CreateSourceAsync();
 
         var failure = await Assert.ThrowsAsync<SqlBatchException>(
-            () => Sources.RegisterAsync(source.Id, "salaries", new SqlObjectName("public", "salaries"), [new("id")]));
+            () => Databases.RegisterAsync(source.Id, "salaries", new SqlObjectName("public", "salaries"), [new("id")]));
 
         Assert.Equal(
             $"public.salaries in database {_remote} on {postgres.ServerAddress} cannot be read as {_reader.Name}. " +
@@ -522,11 +524,11 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await CreateSourceAsync();
 
         var noRelation = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "nothing", new SqlObjectName("public", "nothing"), [new("id")]));
+            () => Databases.RegisterAsync(source.Id, "nothing", new SqlObjectName("public", "nothing"), [new("id")]));
         var noColumn = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "items", Items, [new("colour")]));
+            () => Databases.RegisterAsync(source.Id, "items", Items, [new("colour")]));
         var unusable = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "items", Items, [new("place")]));
+            () => Databases.RegisterAsync(source.Id, "items", Items, [new("place")]));
 
         Assert.Equal($"There is no table or view public.nothing in database {_remote} to register.", noRelation.Message);
         Assert.Equal($"public.items in database {_remote} has no column named 'colour'.", noColumn.Message);
@@ -544,7 +546,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
             $"CREATE SCHEMA remote_{source.Id}; CREATE TABLE remote_{source.Id}.items (id integer)");
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RegisterAsync(source.Id, "items", Items, [new("id")]));
+            () => Databases.RegisterAsync(source.Id, "items", Items, [new("id")]));
 
         Assert.Equal(
             $"Dataset 'items' of data source '{source.Id}' cannot be registered because remote_{source.Id}.items " +
@@ -558,7 +560,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await RegisterItemsAsync();
 
         var preview = await Controller.QueryAsync(
-            new PreviewBatchQuery((await Sources.PlanRemoveAsync(source.Id, "items")).Commands));
+            new PreviewBatchQuery((await Databases.PlanRemoveAsync(source.Id, "items")).Commands));
         Assert.Equal(
             [
                 $"Drop view source_{source.Id}.items if it exists",
@@ -566,7 +568,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
             ],
             preview.Steps.Take(2).Select(step => step.Description));
 
-        await Sources.RemoveAsync(source.Id, "items");
+        await Databases.RemoveAsync(source.Id, "items");
 
         Assert.Null(await Sources.GetDatasetAsync(source.Id, "items"));
         Assert.Null(await Controller.QueryAsync(new GetRelationColumnsQuery(new SqlObjectName(source.Schema, "items"))));
@@ -574,7 +576,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         Assert.Equal("2", await postgres.ScalarAsync("SELECT count(*) FROM public.items", _remote));
 
         // The same relation can be registered again.
-        await Sources.RegisterAsync(source.Id, "items", Items, [new("id")]);
+        await Databases.RegisterAsync(source.Id, "items", Items, [new("id")]);
         Assert.Equal("2", await postgres.ScalarAsync($"SELECT count(*) FROM source_{source.Id}.items"));
     }
 
@@ -591,8 +593,8 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await RegisterItemsAsync();
         var dataset = (await Sources.GetDatasetAsync(source.Id, "items"))!;
 
-        var constraints = await Sources.GetRelationConstraintsAsync(source, dataset.BackingRelation);
-        var indexes = await Sources.GetRelationIndexesAsync(source, dataset.BackingRelation);
+        var constraints = await Databases.GetRelationConstraintsAsync(source, dataset.BackingRelation);
+        var indexes = await Databases.GetRelationIndexesAsync(source, dataset.BackingRelation);
 
         // They are told with the names the columns have there, as the other database writes them.
         Assert.Equal(
@@ -633,8 +635,8 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await RegisterItemsAsync();
         var dataset = (await Sources.GetDatasetAsync(source.Id, "items"))!;
 
-        var behind = (await Sources.GetRelationColumnsAsync(source, dataset.BackingRelation))!;
-        var view = await Sources.GetRelationColumnsAsync(source, new SqlObjectName("public", "item_labels"));
+        var behind = (await Databases.GetRelationColumnsAsync(source, dataset.BackingRelation))!;
+        var view = await Databases.GetRelationColumnsAsync(source, new SqlObjectName("public", "item_labels"));
 
         Assert.Equal(["id", "label", "place"], behind.Select(column => column.Name));
         Assert.Equal([null, "What the item is called on the shelf.", "Where it is kept."], behind.Select(column => column.Comment));
@@ -667,12 +669,12 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await RegisterItemsAsync();
         await Sources.SetDatasetDescriptionAsync(source.Id, "items", "Our own words.");
 
-        Assert.Equal("What is on the shelves.\nOne row each.", await Sources.GetRelationCommentAsync(source, Items));
-        Assert.Equal("The numbers of the items.", await Sources.GetRelationCommentAsync(source, new SqlObjectName("public", "item_ids")));
+        Assert.Equal("What is on the shelves.\nOne row each.", await Databases.GetRelationCommentAsync(source, Items));
+        Assert.Equal("The numbers of the items.", await Databases.GetRelationCommentAsync(source, new SqlObjectName("public", "item_ids")));
 
         // A comment that says nothing is none, and so is that of what is not there.
-        Assert.Null(await Sources.GetRelationCommentAsync(source, new SqlObjectName("public", "item_labels")));
-        Assert.Null(await Sources.GetRelationCommentAsync(source, new SqlObjectName("public", "nothing")));
+        Assert.Null(await Databases.GetRelationCommentAsync(source, new SqlObjectName("public", "item_labels")));
+        Assert.Null(await Databases.GetRelationCommentAsync(source, new SqlObjectName("public", "nothing")));
 
         // Nothing here has it: not the dataset's view, nor its linked table.
         Assert.Null(await Controller.QueryAsync(new GetRelationCommentQuery(SourceDataset.RelationOf(source.Id, "items"))));
@@ -686,7 +688,7 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await CreateSourceAsync(nowhere);
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.GetRelationCommentAsync(source, Items));
+            () => Databases.GetRelationCommentAsync(source, Items));
 
         Assert.StartsWith($"Database {nowhere} on {postgres.ServerAddress} could not be read.", refusal.Message);
     }
@@ -698,13 +700,13 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var nowhere = await CreateSourceAsync(SqlEngineFixture.Unique("nowhere"));
         var missing = new SqlObjectName("public", "nothing");
 
-        Assert.Null(await Sources.GetRelationConstraintsAsync(source, missing));
-        Assert.Null(await Sources.GetRelationIndexesAsync(source, missing));
+        Assert.Null(await Databases.GetRelationConstraintsAsync(source, missing));
+        Assert.Null(await Databases.GetRelationIndexesAsync(source, missing));
 
         var constraints = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.GetRelationConstraintsAsync(nowhere, Items));
+            () => Databases.GetRelationConstraintsAsync(nowhere, Items));
         var indexes = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.GetRelationIndexesAsync(nowhere, Items));
+            () => Databases.GetRelationIndexesAsync(nowhere, Items));
         Assert.StartsWith(
             $"Database {nowhere.Database} on {postgres.ServerAddress} could not be read. Connection to server at",
             constraints.Message);
@@ -760,14 +762,14 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         await RemoteAsync("ALTER TABLE public.items ADD COLUMN place xml");
         var source = await CreateSourceAsync();
 
-        var rows = await Sources.GetRelationRowsAsync(source, Items, 10);
+        var rows = await Databases.GetRelationRowsAsync(source, Items, 10);
 
         // The column that has no data kind is left out, and the rest is read in the order of the first.
         Assert.Equal(["id", "label"], rows!.Columns.Select(column => column.Name.Name));
         Assert.Equal(["1:one", "2:two"], rows.Rows.Select(row => $"{row[0]}:{row[1]}"));
         Assert.Equal(2, rows.TotalRowCount);
 
-        var page = await Sources.GetRelationRowsAsync(
+        var page = await Databases.GetRelationRowsAsync(
             source, Items, 1, 0, [new SqlSort(new SqlColumnName("label"), Descending: true)]);
         Assert.Equal("2:two", $"{Assert.Single(page!.Rows)[0]}:{page.Rows[0][1]}");
         Assert.Equal(2, page.TotalRowCount);
@@ -789,20 +791,20 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
         var source = await CreateSourceAsync();
         var there = $"in database {_remote} on {postgres.ServerAddress}";
 
-        Assert.Null(await Sources.GetRelationRowsAsync(source, new SqlObjectName("public", "nothing"), 10));
+        Assert.Null(await Databases.GetRelationRowsAsync(source, new SqlObjectName("public", "nothing"), 10));
 
         var denied = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.GetRelationRowsAsync(source, new SqlObjectName("public", "salaries"), 10));
+            () => Databases.GetRelationRowsAsync(source, new SqlObjectName("public", "salaries"), 10));
         Assert.Equal(
             $"Database {_remote} on {postgres.ServerAddress} could not be read. Permission denied for table salaries.",
             denied.Message);
 
         var unusable = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.GetRelationRowsAsync(source, new SqlObjectName("public", "shapes"), 10));
+            () => Databases.GetRelationRowsAsync(source, new SqlObjectName("public", "shapes"), 10));
         Assert.Equal($"public.shapes {there} has no column that can be read here.", unusable.Message);
 
         var unknown = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.GetRelationRowsAsync(source, Items, 10, 0, [new SqlSort(new SqlColumnName("colour"))]));
+            () => Databases.GetRelationRowsAsync(source, Items, 10, 0, [new SqlSort(new SqlColumnName("colour"))]));
         Assert.Equal($"public.items {there} has no column named 'colour' that can be read here.", unknown.Message);
     }
 
@@ -823,12 +825,12 @@ public sealed class PostgresLinkedSourceTests(PostgresFixture postgres) : IAsync
 
         // One the login may not read undoes the others.
         var failure = await Assert.ThrowsAsync<SqlBatchException>(
-            () => Sources.RegisterManyAsync(source.Id, [Items, new SqlObjectName("public", "salaries")]));
+            () => Databases.RegisterManyAsync(source.Id, [Items, new SqlObjectName("public", "salaries")]));
         Assert.Contains("Permission denied for table salaries.", failure.Failure.Reason);
         Assert.Empty(await Sources.ListDatasetsAsync(source.Id));
         Assert.False(await Controller.QueryAsync(new SchemaExistsQuery(source.LinkedSchema)));
 
-        await Sources.RegisterManyAsync(source.Id, [Items, readings]);
+        await Databases.RegisterManyAsync(source.Id, [Items, readings]);
 
         var datasets = await Sources.ListDatasetsAsync(source.Id);
         Assert.Equal(["items", "readings"], datasets.Select(dataset => dataset.Id));

@@ -36,8 +36,8 @@ test('a population is headed by what all its entities are called, and its page s
     keyFields: ['order-number'],
     populationSegmentFields: [{ id: 'status', kind: 'text', expression: 'status' }],
     populationAttributeFields: [
-      { id: 'order-count', name: 'Number of orders', kind: 'integer', expression: 'count()' },
-      { id: 'total-amount', kind: 'number', expression: 'sum(amount)' },
+      { id: 'order-count', name: 'Number of orders', kind: 'integer', expression: 'members().count()' },
+      { id: 'total-amount', kind: 'number', expression: 'members().sum(amount)' },
     ],
   })
 
@@ -98,8 +98,8 @@ test('a population is headed by what all its entities are called, and its page s
   await expect(page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr')).toHaveCount(4)
   await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
     /status\s*none\s*Segment\s*Text\s*formula\s*status/,
-    /order-count\s*Number of orders\s*Attribute\s*Integer\s*formula\s*count\(\)/,
-    /total-amount\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
+    /order-count\s*Number of orders\s*Attribute\s*Integer\s*formula\s*members\(\)\.count\(\)/,
+    /total-amount\s*none\s*Attribute\s*Number\s*formula\s*members\(\)\.sum\(amount\)/,
   ])
 
   // The form of a population asks what all of them are called. A population without that name gets one.
@@ -141,7 +141,7 @@ test('a population is headed by what all its entities are called, and its page s
   await page.getByRole('button', { name: 'Add a population field' }).click()
   const field = page.getByRole('dialog', { name: 'New population field of Customers' })
   await expect(field.getByLabel('What it says')).toHaveValue('count')
-  await expect(field.getByText(/Its formula is\s*count\(\)/)).toBeVisible()
+  await expect(field.getByText(/Its formula is\s*members\(\)\.count\(\)/)).toBeVisible()
   await field.getByLabel('ID', { exact: true }).fill('Customer Count')
   await field.getByRole('button', { name: 'Add field' }).click()
   await expect(field.getByRole('alert')).toContainText('Customer Count')
@@ -151,7 +151,7 @@ test('a population is headed by what all its entities are called, and its page s
   await field.getByRole('button', { name: 'Add field' }).click()
   const populationFields = page.getByRole('table', { name: 'Population fields' })
   await expect(populationFields.locator('tbody tr')).toHaveText([
-    /customer-count\s*Number of customers\s*Attribute\s*Integer\s*formula\s*count\(\)/,
+    /customer-count\s*Number of customers\s*Attribute\s*Integer\s*formula\s*members\(\)\.count\(\)/,
   ])
 
   // It is kept with the population, among what it says of all its entities, beside everything else it says.
@@ -161,7 +161,7 @@ test('a population is headed by what all its entities are called, and its page s
   expect(kept.pluralName).toBe('Customers')
   expect(kept.populationSegmentFields).toEqual([])
   expect(kept.populationAttributeFields).toEqual([
-    { id: 'customer-count', name: 'Number of customers', kind: 'integer', forms: [], expression: 'count()' },
+    { id: 'customer-count', name: 'Number of customers', kind: 'integer', forms: [], expression: 'members().count()' },
   ])
   expect(kept.entityAttributeFields.map((each: { id: string }) => each.id)).toEqual(['customer-number', 'tier'])
   expect(kept.representationField).toBe('customer-number')
@@ -185,7 +185,7 @@ test('a population is headed by what all its entities are called, and its page s
   // which tells them apart by what its formula says each one has, here the customer it leads to.
   await expect(form.getByLabel('ID of population field 1')).toHaveValue('status')
   await expect(form.getByLabel('Type of population field 1')).toHaveValue('segment')
-  await expect(form.getByLabel('Formula of population field 3')).toHaveValue('sum(amount)')
+  await expect(form.getByLabel('Formula of population field 3')).toHaveValue('members().sum(amount)')
   await form.getByRole('button', { name: 'Add population field' }).click()
   await form.getByLabel('ID of population field 4').fill('by-customer')
   await form.getByLabel('Type of population field 4').selectOption({ label: 'Segment' })
@@ -215,8 +215,8 @@ test('a population is headed by what all its entities are called, and its page s
       { id: 'by-customer', target: 'customer', expression: 'customer' },
     ],
     populationAttributeFields: [
-      { id: 'order-count', expression: 'count()' },
-      { id: 'total-amount', expression: 'sum(amount)' },
+      { id: 'order-count', expression: 'members().count()' },
+      { id: 'total-amount', expression: 'members().sum(amount)' },
     ],
   })
   expect(named['sales-orders'].pluralName).toBeUndefined()

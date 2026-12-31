@@ -186,7 +186,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
         {
             PluralName = CallFixture.Calls.PluralName,
             PopulationSegmentFields = CallFixture.Calls.PopulationSegmentFields,
-            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
         });
 
         var listed = Assert.Single((await ReadAsync(await client.GetAsync(Path), HttpStatusCode.OK)).AsArray())!;
@@ -827,7 +827,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
             EntityPopulationFields =
             [
                 .. customers.EntityPopulationFields,
-                new() { Id = "large-orders", Target = "orders", Relation = "customer", Filter = ExpressionText.Read("is-large") },
+                new() { Id = "large-orders", Target = "orders", Expression = ExpressionText.Read("orders.where(is-large)") },
             ],
         });
 

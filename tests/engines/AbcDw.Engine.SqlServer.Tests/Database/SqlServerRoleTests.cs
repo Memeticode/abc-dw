@@ -75,9 +75,9 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
             """,
             controller.Connection.Database);
         var source = new DataSource { Id = SqlEngineFixture.Unique("src") };
-        var sources = new DataSourceController(controller);
-        await sources.CreateAsync(source);
-        await sources.RegisterAsync(source.Id, "items", new SqlObjectName(landed, "items"), [new("id"), new("label")]);
+        var databases = new DatabaseSourceController(controller);
+        await databases.CreateAsync(source);
+        await databases.RegisterAsync(source.Id, "items", new SqlObjectName(landed, "items"), [new("id"), new("label")]);
         return (source, landed);
     }
 
@@ -439,7 +439,8 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
             INSERT INTO [{landed}].[parts] VALUES (1, N'bolt');
             """);
         var sources = new DataSourceController(Controller);
-        await sources.RegisterAsync(_source.Id, "parts", new SqlObjectName(landed, "parts"), [new("id"), new("label")]);
+        var databases = new DatabaseSourceController(Controller);
+        await databases.RegisterAsync(_source.Id, "parts", new SqlObjectName(landed, "parts"), [new("id"), new("label")]);
         var parts = (await sources.GetDatasetAsync(_source.Id, "parts"))!;
         var sql = $"SELECT id, label FROM [{_source.Schema}].[parts]";
         var denied = $"The SELECT permission was denied on the object 'parts', database '{Database}', schema '{landed}'.";
@@ -484,7 +485,8 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         var names = SqlEngineFixture.Unique("names");
         await ExecuteAsync($"EXEC('CREATE SCHEMA [{names}]'); CREATE SYNONYM [{names}].[far_items] FOR [{other}].dbo.items;");
         var sources = new DataSourceController(Controller);
-        await sources.RegisterAsync(_source.Id, "far", new SqlObjectName(names, "far_items"), [new("id")]);
+        var databases = new DatabaseSourceController(Controller);
+        await databases.RegisterAsync(_source.Id, "far", new SqlObjectName(names, "far_items"), [new("id")]);
         var dataset = SourceDataset.RelationOf(_source.Id, "far");
         Assert.Equal(1L, (await Controller.QueryAsync(new GetRowsQuery(dataset, 10))).TotalRowCount);
 

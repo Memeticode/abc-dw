@@ -545,7 +545,7 @@ internal static class DataSourceRegistry
     /// The data sources that rows of the data source table record, each with the connection
     /// and database that a row of the source database table gives it, when there is one, the
     /// connection and directory that a row of the source directory table of
-    /// <see cref="DirectoryRegistry"/> gives it, when there is one, and the description the
+    /// <see cref="FileSourceRegistry"/> gives it, when there is one, and the description the
     /// latest of its rows of the source description table gives it.
     /// </summary>
     public static IEnumerable<DataSource> ToSources(
@@ -555,7 +555,7 @@ internal static class DataSourceRegistry
         IEnumerable<RegistryRow> directories)
     {
         var databaseOf = databases.ToDictionary(row => row.Text(SourceId));
-        var directoryOf = directories.Select(DirectoryRegistry.ToSourceDirectory).ToDictionary(row => row.SourceId);
+        var directoryOf = directories.Select(FileSourceRegistry.ToSourceDirectory).ToDictionary(row => row.SourceId);
         var descriptionsOf = descriptions.Select(ToSourceDescription).ToLookup(revision => revision.SourceId);
         return sources.Select(row =>
         {
@@ -576,7 +576,7 @@ internal static class DataSourceRegistry
 
     /// <summary>
     /// Whether a row of the data source table records a source that is a directory, whose
-    /// directory a row of the source directory table of <see cref="DirectoryRegistry"/> says.
+    /// directory a row of the source directory table of <see cref="FileSourceRegistry"/> says.
     /// </summary>
     public static bool IsDirectory(RegistryRow source) => source.Text(Type) == nameof(DataSourceType.Directory);
 

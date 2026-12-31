@@ -43,7 +43,7 @@ internal static class QueryFixtures
                 EntityPopulationFields =
                 [
                     new() { Id = "orders", Target = "orders", Relation = "customer" },
-                    new() { Id = "open-orders", Target = "orders", Relation = "customer", Filter = IsOpen },
+                    new() { Id = "open-orders", Target = "orders", Expression = CallFixture.Where("orders", IsOpen) },
                 ],
                 KeyFields = ["id"],
             },
@@ -62,8 +62,8 @@ internal static class QueryFixtures
                 PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
                 PopulationAttributeFields =
                 [
-                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("amount")) },
                 ],
             },
         ],
@@ -113,13 +113,13 @@ internal static class QueryFixtures
                 EntityPopulationFields =
                 [
                     new() { Id = "orders", Target = "orders", Relation = "customer" },
-                    new() { Id = "open-orders", Target = "orders", Relation = "customer", Filter = IsOpen },
-                    new() { Id = "march-orders", Target = "orders", Relation = "customer", Filter = IsOfMarch },
+                    new() { Id = "open-orders", Target = "orders", Expression = CallFixture.Where("orders", IsOpen) },
+                    new() { Id = "march-orders", Target = "orders", Expression = CallFixture.Where("orders", IsOfMarch) },
                 ],
                 KeyFields = ["id"],
                 PluralName = "Customers",
                 PopulationSegmentFields = [new() { Id = "spend-band", Kind = ValueKind.Integer, Expression = CallFixture.Apply("quartile", CallFixture.Field("spend")) }],
-                PopulationAttributeFields = [new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+                PopulationAttributeFields = [new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
             },
             new()
             {
@@ -139,11 +139,11 @@ internal static class QueryFixtures
                 PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
                 PopulationAttributeFields =
                 [
-                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
-                    new() { Id = "average-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("amount")) },
-                    new() { Id = "first-order", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
-                    new() { Id = "last-order", Kind = ValueKind.Date, Expression = CallFixture.Apply("maximum", CallFixture.Field("placed-on")) },
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("amount")) },
+                    new() { Id = "average-amount", Kind = ValueKind.Number, Expression = CallFixture.Members("average", CallFixture.Field("amount")) },
+                    new() { Id = "first-order", Kind = ValueKind.Date, Expression = CallFixture.Members("minimum", CallFixture.Field("placed-on")) },
+                    new() { Id = "last-order", Kind = ValueKind.Date, Expression = CallFixture.Members("maximum", CallFixture.Field("placed-on")) },
                     .. ofAllOrders ?? [],
                 ],
             },
@@ -187,8 +187,9 @@ internal static class QueryFixtures
                     new() { Id = "orders", Target = "orders", Relation = "customer" },
                     new()
                     {
-                        Id = "large-orders", Target = "orders", Relation = "customer",
-                        Filter = CallFixture.Apply("greater-than", CallFixture.Field("line-count"), CallFixture.Value(ValueKind.Integer, "1")),
+                        Id = "large-orders", Target = "orders",
+                        Expression = CallFixture.Where(
+                            "orders", CallFixture.Apply("greater-than", CallFixture.Field("line-count"), CallFixture.Value(ValueKind.Integer, "1"))),
                     },
                 ],
                 KeyFields = ["id"],
@@ -200,11 +201,11 @@ internal static class QueryFixtures
                 ],
                 PopulationAttributeFields =
                 [
-                    new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                    new() { Id = "total-spend", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("spend")) },
-                    new() { Id = "average-spend", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("spend")) },
-                    new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("purchases")) },
-                    new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) },
+                    new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+                    new() { Id = "total-spend", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("spend")) },
+                    new() { Id = "average-spend", Kind = ValueKind.Number, Expression = CallFixture.Members("average", CallFixture.Field("spend")) },
+                    new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = CallFixture.Members("maximum", CallFixture.Field("purchases")) },
+                    new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("worth")) },
                 ],
             },
             new()
@@ -225,11 +226,11 @@ internal static class QueryFixtures
                 PluralName = "Orders",
                 PopulationAttributeFields =
                 [
-                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
-                    new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) },
-                    new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = CallFixture.Apply("maximum", CallFixture.Field("line-count")) },
-                    new() { Id = "average-lines", Kind = ValueKind.Number, Expression = CallFixture.Apply("average", CallFixture.Field("line-count")) },
+                    new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+                    new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("amount")) },
+                    new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("worth")) },
+                    new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = CallFixture.Members("maximum", CallFixture.Field("line-count")) },
+                    new() { Id = "average-lines", Kind = ValueKind.Number, Expression = CallFixture.Members("average", CallFixture.Field("line-count")) },
                 ],
             },
             new()
@@ -247,8 +248,8 @@ internal static class QueryFixtures
                 PluralName = "Lines",
                 PopulationAttributeFields =
                 [
-                    new() { Id = "line-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                    new() { Id = "total-value", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("value")) },
+                    new() { Id = "line-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+                    new() { Id = "total-value", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("value")) },
                 ],
             },
         ],

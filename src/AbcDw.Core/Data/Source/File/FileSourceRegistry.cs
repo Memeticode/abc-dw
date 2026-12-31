@@ -12,12 +12,12 @@ namespace AbcDw;
 /// directories, so a database that was set up before them keeps its data sources working, and
 /// is set up again before a directory can be connected to.
 /// </remarks>
-internal static class DirectoryRegistry
+internal static class FileSourceRegistry
 {
     public static readonly SqlObjectName Connections = new(DataSourceRegistry.Schema, "directory_connection");
     public static readonly SqlObjectName SourceDirectories = new(DataSourceRegistry.Schema, "data_source_directory");
-    public static readonly SqlObjectName FileDatasets = new(DataSourceRegistry.Schema, "file_dataset");
-    public static readonly SqlObjectName FileDatasetColumns = new(DataSourceRegistry.Schema, "file_dataset_column");
+    public static readonly SqlObjectName FileSources = new(DataSourceRegistry.Schema, "file_dataset");
+    public static readonly SqlObjectName FileSourceColumns = new(DataSourceRegistry.Schema, "file_dataset_column");
     public static readonly SqlObjectName Files = new(DataSourceRegistry.Schema, "dataset_file");
     public static readonly SqlObjectName Loads = new(DataSourceRegistry.Schema, "dataset_load");
 
@@ -103,12 +103,12 @@ internal static class DirectoryRegistry
         // Which files are a dataset's, and how each is read.
         new SqlTable
         {
-            Name = FileDatasets,
+            Name = FileSources,
             Columns =
             [
                 Text(SourceId, DataSource.MaxIdLength),
                 Text(DatasetId, SourceDataset.MaxIdLength),
-                Text(Pattern, FileDataset.MaxFileNameLength),
+                Text(Pattern, FileSource.MaxFileNameLength),
                 Text(Delimiter, 1),
                 Text(Quote, 1, isNullable: true),
                 new SqlColumn { Name = HasHeader, DataKind = SqlDataKind.Boolean, IsNullable = false },
@@ -121,13 +121,13 @@ internal static class DirectoryRegistry
         // first line, or at which place in a row.
         new SqlTable
         {
-            Name = FileDatasetColumns,
+            Name = FileSourceColumns,
             Columns =
             [
                 Text(SourceId, DataSource.MaxIdLength),
                 Text(DatasetId, SourceDataset.MaxIdLength),
                 Text(ColumnName, SqlIdentifier.MaxLength),
-                Text(Header, FileDataset.MaxHeaderLength, isNullable: true),
+                Text(Header, FileSource.MaxHeaderLength, isNullable: true),
                 new SqlColumn { Name = Position, DataKind = SqlDataKind.Int32 },
             ],
             KeyColumns = [SourceId, DatasetId, ColumnName],
@@ -137,7 +137,7 @@ internal static class DirectoryRegistry
                 {
                     Name = "fk_file_dataset_column_file_dataset",
                     Columns = [SourceId, DatasetId],
-                    ReferencedTable = FileDatasets,
+                    ReferencedTable = FileSources,
                     ReferencedColumns = [SourceId, DatasetId],
                 },
             ],
@@ -151,7 +151,7 @@ internal static class DirectoryRegistry
             [
                 Text(SourceId, DataSource.MaxIdLength),
                 Text(DatasetId, SourceDataset.MaxIdLength),
-                Text(Name, FileDataset.MaxFileNameLength),
+                Text(Name, FileSource.MaxFileNameLength),
                 new SqlColumn { Name = Size, DataKind = SqlDataKind.Int64, IsNullable = false },
                 Moment(ModifiedAt),
                 new SqlColumn { Name = RowCount, DataKind = SqlDataKind.Int64, IsNullable = false },
@@ -276,17 +276,20 @@ internal static class DirectoryRegistry
     public static (string SourceId, string ConnectionId, string Directory) ToSourceDirectory(RegistryRow row) =>
         (row.Text(SourceId), row.Text(ConnectionId), row.Text(Path));
 
-    // Datasets of files
+    // Which files a source reads, and how
 
-    /// <summary>The commands that record how the files of a dataset are read, the dataset first.</summary>
-    public static IEnumerable<ISqlCommand> Insert(FileDataset dataset)
+    /// <summary>
+    /// The commands that record which files a data source reads and how. The tables key what
+    /// they hold by the source and by its dataset, which has the source's ID.
+    /// </summary>
+    public static IEnumerable<ISqlCommand> Insert(FileSource dataset)
     {
         yield return new InsertRowsCommand(
-            FileDatasets,
+            FileSources,
             [SourceId, DatasetId, Pattern, Delimiter, Quote, HasHeader],
             [[
                 dataset.SourceId,
-                dataset.Id,
+                dataset.SourceId,
                 dataset.Pattern,
                 dataset.Delimiter.ToString(),
                 dataset.Quote?.ToString(),
@@ -297,7 +300,7 @@ internal static class DirectoryRegistry
             .Select(column => (IReadOnlyList<object?>)
             [
                 dataset.SourceId,
-                dataset.Id,
+                dataset.SourceId,
                 column.Column.Name.Name,
                 dataset.HasHeader ? column.Header!.Trim() : null,
                 dataset.HasHeader ? null : column.Position,
@@ -306,7 +309,7 @@ internal static class DirectoryRegistry
         foreach (var chunk in rows.Chunk(InsertRowsCommand.MaxRows))
         {
             yield return new InsertRowsCommand(
-                FileDatasetColumns, [SourceId, DatasetId, ColumnName, Header, Position], chunk);
+                FileSourceColumns, [SourceId, DatasetId, ColumnName, Header, Position], chunk);
         }
     }
 
@@ -318,8 +321,8 @@ internal static class DirectoryRegistry
     {
         yield return new DeleteRowsCommand(Loads) { Filters = DatasetIs(sourceId, id) };
         yield return new DeleteRowsCommand(Files) { Filters = DatasetIs(sourceId, id) };
-        yield return new DeleteRowsCommand(FileDatasetColumns) { Filters = DatasetIs(sourceId, id) };
-        yield return new DeleteRowsCommand(FileDatasets) { Filters = DatasetIs(sourceId, id), ExpectedRowCount = 1 };
+        yield return new DeleteRowsCommand(FileSourceColumns) { Filters = DatasetIs(sourceId, id) };
+        yield return new DeleteRowsCommand(FileSources) { Filters = DatasetIs(sourceId, id), ExpectedRowCount = 1 };
     }
 
     /// <summary>The filter that finds what belongs to one dataset.</summary>
@@ -333,29 +336,27 @@ internal static class DirectoryRegistry
     public static string PatternOf(RegistryRow row) => row.Text(Pattern);
 
     /// <summary>
-    /// The dataset of files that a row of the file dataset table records, with the columns the
-    /// dataset was registered with and where each is found in a file.
+    /// Which files a data source reads and how, as a row of the file dataset table records it,
+    /// with the columns the source was made with and where each is found in a file.
     /// </summary>
     /// <param name="row">The row of the file dataset table.</param>
     /// <param name="found">Its rows of the file dataset column table.</param>
-    /// <param name="dataset">The dataset as it was registered.</param>
-    public static FileDataset ToFileDataset(RegistryRow row, IEnumerable<RegistryRow> found, SourceDataset dataset)
+    /// <param name="dataset">The table of the source, as the dataset it was recorded as.</param>
+    public static FileSource ToFileSource(RegistryRow row, IEnumerable<RegistryRow> found, SourceDataset dataset)
     {
         var places = found.ToDictionary(column => column.Text(ColumnName));
-        return new FileDataset
+        return new FileSource
         {
             SourceId = dataset.SourceId,
-            Id = dataset.Id,
             Pattern = row.Text(Pattern),
             Delimiter = row.Text(Delimiter)[0],
             Quote = ((string?)row[Quote])?[0],
             HasHeader = (bool)row[HasHeader]!,
-            Description = dataset.Description,
             Columns = dataset.Columns
-                .Where(column => !FileDataset.IsOwnColumn(column.Name))
+                .Where(column => !FileSource.IsOwnColumn(column.Name))
                 .Select(column => places.TryGetValue(column.Name.Name, out var place)
-                    ? new FileDatasetColumn(column, (string?)place[Header], (int?)place[Position])
-                    : new FileDatasetColumn(column))
+                    ? new FileSourceColumn(column, (string?)place[Header], (int?)place[Position])
+                    : new FileSourceColumn(column))
                 .ToArray(),
         };
     }

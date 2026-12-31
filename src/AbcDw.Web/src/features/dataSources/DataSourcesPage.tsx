@@ -24,7 +24,7 @@ export function DataSourcesPage() {
     <div className="feature">
       <FeatureHeader
         title="Data Sources"
-        summary="Where the data that transformations read comes from: connections to servers and directories, sources, and the datasets of each source."
+        summary="Where the data that transformations read comes from: connections to servers and directories, sources of databases and of files, and the datasets of each source."
       />
       {isNotSetUp(sources.error) ? (
         <DatabaseNotSetUp error={sources.error} />
@@ -60,13 +60,13 @@ function DataSourcesHome() {
       <p>
         A <strong>connection</strong> says how to get into a server that holds data, or which directory of
         files the host reads. It is made once, however many sources are later read through it, and an
-        administrator makes, changes, and deletes it. The tree has them in two groups, Databases and
-        Directories. This database is a connection that is built in.
+        administrator makes, changes, and deletes it. This database is a connection that is built in.
       </p>
       <p>
-        A <strong>source</strong> is one collection of data on a connection: this database, one database
-        on another server, or one directory of files. Opening a connection on the left shows its sources
-        and, in grey, the databases of its server or the directories in its own that are no source yet.
+        A <strong>source</strong> is one collection of data on a connection. The tree has them in two
+        groups. Under Databases a source is this database, or one database on another server: opening a
+        connection shows its sources and, in grey, the databases of its server that are no source yet. Under
+        Files a source is one feed of files, and each is a row of its own.
       </p>
       <p>
         A <strong>dataset</strong> is one table or view of a source, registered as a view in a schema of the
@@ -77,15 +77,18 @@ function DataSourcesHome() {
         is registered, and several can be registered at once.
       </p>
       <p>
-        A dataset of a directory is made of files: one file, or the files whose names a pattern takes, read
-        as delimited text such as CSV. Its rows are a copy, kept in a table of the warehouse and brought up to
-        date when the dataset is loaded, which its page does and says the freshness of.
+        A <strong>source of files</strong> is one feed: the files of one directory that a pattern takes, such
+        as each day&rsquo;s orders, read as delimited text such as CSV into one table. It is made in one go, with
+        the control beside Files: where the files are, which of them, how they are read, and their columns.
+        Its rows are a copy, kept in the warehouse and brought up to date when the source is loaded, which its
+        page does and says the freshness of. Another kind of file in the same directory is a source of its own,
+        and SQL reads each as <span className="mono">source_orders.orders</span>.
       </p>
 
       <h2>Not built yet</h2>
       <p>
         For now a connection goes to a PostgreSQL server, a SQL Server, or a directory the host reads, and a
-        dataset of files is loaded from its own page.
+        source of files is loaded from its own page, where one file that cannot be read keeps the whole load back.
       </p>
       <PlannedParts
         parts={[
@@ -94,8 +97,17 @@ function DataSourcesHome() {
             description: 'A bucket of files, files that are uploaded here, and formats other than delimited text.',
           },
           {
+            title: 'Checking files before they are loaded',
+            description:
+              'A step that reads the files a load would take and says everything that is wrong with each, without loading, and rules of your own that a file has to meet.',
+          },
+          {
+            title: 'Where a file goes afterwards',
+            description: 'A directory a file is moved to once it is loaded, and one for a file that was refused.',
+          },
+          {
             title: 'Loads with a refresh',
-            description: 'A dataset of files that is loaded as part of a refresh run or a schedule, before the transformations that read it.',
+            description: 'A source of files that is loaded as part of a refresh run or a schedule, before the transformations that read it.',
           },
         ]}
       />

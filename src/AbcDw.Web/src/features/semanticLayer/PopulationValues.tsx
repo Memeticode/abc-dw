@@ -103,12 +103,13 @@ function SegmentChoice({
 /**
  * What a population says of all its entities, each field in the order the definition has them: the
  * level above the members themselves. An attribute stands with its one value for all of
- * them, worked out by a query of the semantic layer. A segment stands as the choice of one of
- * its values, which narrows the members that are shown, and with them what every attribute is
- * worked out over: the segments work as filters. A field that a formula works out has a
- * value. One without has nothing to be worked out from yet, and has none.
+ * them, worked out by a query of the semantic layer, and a subset with how many of them it
+ * holds, counted by the same query. A segment stands as the choice of one of its values, which
+ * narrows the members that are shown, and with them what every attribute is worked out over
+ * and every subset is counted among: the segments work as filters. A field that a formula
+ * works out has a value. One without has nothing to be worked out from yet, and has none.
  *
- * @param fields The segments and attributes the population says of all its entities.
+ * @param fields The segments, subsets, and attributes the population says of all its entities.
  * @param filter The condition the members shown meet, as a formula, or nothing when all are shown.
  * @param chosen The value chosen of each segment that has one chosen, by the ID of the segment.
  * @param of What the values are of, in words.
@@ -131,6 +132,8 @@ export function PopulationValues({
   // What a query works out: one value, from a formula. A list or a map is not read yet.
   const attributes = fields.flatMap((field) => (field.type === 'attribute' ? [field] : []))
   const worked = attributes.filter((field) => field.expression !== undefined && field.forms.length === 0)
+  // A subset is some of the members, and is asked for how many of those shown it holds.
+  const counted = fields.flatMap((field) => (field.type === 'subset' ? [field] : []))
   const picked: PickedSegment[] = fields.flatMap((field) =>
     field.type === 'segment' && chosen[field.id] !== undefined ? [{ segment: field.id, value: chosen[field.id].value }] : [],
   )
@@ -140,13 +143,14 @@ export function PopulationValues({
     saidNode(
       source,
       worked.map((field) => field.id),
+      counted.map((field) => field.id),
       filter,
     ),
   )
   const said = useQuery({
     queryKey: semanticKeys.said(source, asked),
     queryFn: () => askQueryPage(asked, 0, 1, false),
-    enabled: worked.length > 0,
+    enabled: worked.length + counted.length > 0,
     staleTime: 0,
   })
 
@@ -157,7 +161,7 @@ export function PopulationValues({
   // Where no member has the values chosen together, there is nothing to work a value out over.
   const isNone = said.isError && isNoSuchRow(said.error)
   const values = said.data?.rows[0]?.values
-  const isWorked = new Set(worked.map((field) => field.id))
+  const isWorked = new Set([...worked, ...counted].map((field) => field.id))
   return (
     <div className="population-values" role="group" aria-label="Population fields">
       <p className="population-values-of muted">
@@ -187,7 +191,7 @@ export function PopulationValues({
 
           const value = values?.[field.id]
           return (
-            <figure key={`attribute ${field.id}`} aria-label={labelOf(field)} title={field.description ?? field.expression}>
+            <figure key={`${field.type} ${field.id}`} aria-label={labelOf(field)} title={field.description ?? field.expression}>
               <figcaption>{labelOf(field)}</figcaption>
               {!isWorked.has(field.id) ? (
                 <p className="population-value muted" title="It has no formula yet, so there is nothing to work it out from.">

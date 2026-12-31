@@ -47,6 +47,8 @@ async function startSqlServer() {
       '--label', containerLabel,
       '-e', 'ACCEPT_EULA=Y',
       '-e', `MSSQL_SA_PASSWORD=${sa}`,
+      // Left to itself the server takes up to four fifths of the memory it finds, which a machine that runs the tests does not have.
+      '-e', 'MSSQL_MEMORY_LIMIT_MB=2048',
       'mcr.microsoft.com/mssql/server:2025-latest',
     )
     for (let attempt = 0; attempt < 120 && running(); attempt++) {

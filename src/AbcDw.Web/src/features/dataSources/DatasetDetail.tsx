@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
   dataSourceKeys,
@@ -14,7 +14,6 @@ import {
   setDatasetDescription,
   type Dataset,
 } from '../../api/dataSources'
-import { directoryKeys, getDatasetFiles, getDatasetLoads } from '../../api/directories'
 import { ConfirmChangeDialog } from '../../components/ConfirmChangeDialog'
 import { DescriptionPanel } from '../../components/DescriptionPanel'
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
@@ -22,16 +21,13 @@ import { ChevronLeftIcon, TrashIcon } from '../../components/icons'
 import { ConstraintsAndIndexes } from './ConstraintsAndIndexes'
 import { DatasetColumns } from './DatasetColumns'
 import { DatasetDependencies } from './DatasetDependencies'
-import { DatasetFilesTab, Freshness, HowFilesAreRead, LoadDialog } from './DatasetFiles'
 import { DatasetHistory } from './DatasetHistory'
 import { PagedRows } from './PagedRows'
 
 // The definition comes first and is what the view opens on: it says what the rows are made of.
-// Files is there for a dataset of files only, whose rows are a copy of what its files held.
 const tabs = [
   { id: 'definition', label: 'Definition' },
   { id: 'rows', label: 'Rows' },
-  { id: 'files', label: 'Files' },
   { id: 'dependencies', label: 'Dependencies' },
   { id: 'history', label: 'History' },
 ] as const
@@ -49,7 +45,14 @@ function Detail({ sourceId, id }: { sourceId: string; id: string }) {
   })
   const sourcePath = `/data-sources/sources/${encodeURIComponent(sourceId)}`
 
-  if (dataset.isPending) {
+  // The table of a source of files is shown on the page of its source, where the two are one thing.
+  const source = useQuery({ queryKey: dataSourceKeys.definition(sourceId), queryFn: () => getDataSource(sourceId) })
+  const location = useLocation()
+  if (source.data?.type === 'Directory') {
+    return <Navigate to={{ pathname: sourcePath, search: location.search }} replace />
+  }
+
+  if (dataset.isPending || source.isPending) {
     return <Loading label="Loading the dataset…" />
   }
 
@@ -83,23 +86,6 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
     queryFn: () => getDataSource(dataset.sourceId),
   })
   const linked = source.data?.type === 'LinkedDatabase'
-  const ofFiles = source.data?.type === 'Directory'
-
-  // What only a dataset of files has: its files as they are now, and the loads that copied them.
-  const [loading, setLoading] = useState(false)
-  const files = useQuery({
-    queryKey: directoryKeys.datasetFiles(dataset.sourceId, dataset.id),
-    queryFn: () => getDatasetFiles(dataset.sourceId, dataset.id),
-    staleTime: 0,
-    enabled: ofFiles,
-  })
-  const loads = useQuery({
-    queryKey: directoryKeys.datasetLoads(dataset.sourceId, dataset.id),
-    queryFn: () => getDatasetLoads(dataset.sourceId, dataset.id),
-    staleTime: 0,
-    enabled: ofFiles,
-  })
-  const shownTabs = tabs.filter((candidate) => ofFiles || candidate.id !== 'files')
 
   const view = relationText(dataset.relation)
   const backing = relationText(dataset.backingRelation)
@@ -122,18 +108,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             )}
           </div>
           <p className="muted">
-            read as <span className="mono">{view}</span> ·{' '}
-            {ofFiles ? (
-              <>
-                rows are copied from the files{' '}
-                <span className="mono">{files.data?.pattern ?? '…'}</span> of source{' '}
-                <span className="mono">{dataset.sourceId}</span>
-              </>
-            ) : (
-              <>
-                rows come from <span className="mono">{backing}</span>
-              </>
-            )}
+            read as <span className="mono">{view}</span> · rows come from <span className="mono">{backing}</span>
             {linked && (
               <>
                 {' '}
@@ -145,18 +120,8 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             )}{' '}
             · {dataset.columns.length} {dataset.columns.length === 1 ? 'column' : 'columns'}
           </p>
-          {ofFiles && (
-            <p className="freshness">
-              <Freshness files={files.data} loads={loads.data} />
-            </p>
-          )}
         </div>
         <div className="detail-actions">
-          {ofFiles && (
-            <button type="button" className="button primary for-change" onClick={() => setLoading(true)}>
-              Load…
-            </button>
-          )}
           <button type="button" className="button danger for-change" onClick={() => setRemoving(true)}>
             <TrashIcon />
             Remove dataset
@@ -165,7 +130,7 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
       </header>
 
       <nav className="tabs" aria-label="Views of the dataset">
-        {shownTabs.map((candidate) => (
+        {tabs.map((candidate) => (
           <Link
             key={candidate.id}
             to={{ search: candidate.id === 'definition' ? '' : `?tab=${candidate.id}` }}
@@ -193,13 +158,10 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
           empty={
             <EmptyState title="This dataset has no rows">
               <span className="mono">{view}</span> returns none at the moment.
-              {ofFiles && ' Its rows are copied from its files when it is loaded: Load… at the top of the page does that.'}
             </EmptyState>
           }
         />
       )}
-
-      {tab === 'files' && ofFiles && <DatasetFilesTab files={files} loads={loads} />}
 
       {tab === 'definition' && (
         <div className="detail-body">
@@ -258,24 +220,10 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             }}
           />
 
-          <DatasetColumns
-            dataset={dataset}
-            view={view}
-            backing={backing}
-            notes={
-              ofFiles
-                ? {
-                    _source_file: 'Added by AbcDw: the name of the file the row was copied from.',
-                    _loaded_at: 'Added by AbcDw: when the load that copied the row started.',
-                  }
-                : undefined
-            }
-          />
+          <DatasetColumns dataset={dataset} view={view} backing={backing} />
 
           {source.isError ? (
             <ErrorNote error={source.error} onRetry={() => source.refetch()} />
-          ) : ofFiles ? (
-            <HowFilesAreRead files={files} />
           ) : (
             source.data && (
               <ConstraintsAndIndexes source={source.data} relation={dataset.backingRelation}>
@@ -314,31 +262,13 @@ function Loaded({ dataset, sourcePath }: { dataset: Dataset; sourcePath: string 
             void queryClient.invalidateQueries({ queryKey: dataSourceKeys.all, exact: true })
           }}
         >
-          {ofFiles ? (
-            <p>
-              This drops the view <span className="mono">{view}</span>, the table its rows were copied into, with
-              every row in it, and the record of the dataset, with its description, the user comments on its
-              columns, their history, and the list of its loads. The files are left as they are, and can be
-              registered again.
-            </p>
-          ) : (
-            <p>
-              This drops the view <span className="mono">{view}</span>
-              {linked && ', the linked table it reads through,'} and the record of the dataset, with its description, the
-              user comments on its columns, and their history. <span className="mono">{backing}</span>, which it reads, is left as it
-              is, with every row in it.
-            </p>
-          )}
+          <p>
+            This drops the view <span className="mono">{view}</span>
+            {linked && ', the linked table it reads through,'} and the record of the dataset, with its description, the
+            user comments on its columns, and their history. <span className="mono">{backing}</span>, which it reads, is left as it
+            is, with every row in it.
+          </p>
         </ConfirmChangeDialog>
-      )}
-
-      {loading && (
-        <LoadDialog
-          sourceId={dataset.sourceId}
-          datasetId={dataset.id}
-          files={files.data}
-          onClose={() => setLoading(false)}
-        />
       )}
     </div>
   )

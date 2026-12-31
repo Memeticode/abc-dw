@@ -19,11 +19,13 @@
   </ItemGroup>
 
   <!--
-    The model of calls and people that the tests of the core ask their queries of. The tests
-    here ask the same queries of a database, so they are given the same model, as one file.
+    The models that the tests of the core ask their queries of: the calls and the people, and
+    the customers with their open orders. The tests here ask the same queries of a database, so
+    they are given the same models, each as one file.
   -->
   <ItemGroup>
     <Compile Include="..\..\AbcDw.Core.Tests\Semantic\CallFixture.cs" Link="Semantic\CallFixture.cs" />
+    <Compile Include="..\..\AbcDw.Core.Tests\Semantic\OpenOrderFixture.cs" Link="Semantic\OpenOrderFixture.cs" />
   </ItemGroup>
 
   <ItemGroup>

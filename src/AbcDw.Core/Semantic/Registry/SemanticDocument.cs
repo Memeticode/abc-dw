@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
@@ -13,7 +14,7 @@ namespace AbcDw.Semantic;
 /// <para>
 /// The text is JSON, written the same way every time: the same definition always gives the
 /// same text, line for line, so two revisions can be set against each other. A name or a
-/// description that is not given is left out, and an expression says which of its three
+/// description that is not given is left out, and an expression says which of its five
 /// kinds of piece each piece is.
 /// </para>
 /// <para>
@@ -30,8 +31,9 @@ namespace AbcDw.Semantic;
 /// A population is written with its two IDs, <c>singularId</c> and <c>pluralId</c>, and with
 /// its fields in lists that say which they are: <c>entityAttributeFields</c>,
 /// <c>entityRelationFields</c>, and <c>entityPopulationFields</c> for what is known of each
-/// entity, and <c>populationSegmentFields</c> and <c>populationAttributeFields</c> for what is
-/// known of all of them together.
+/// entity, and <c>populationSegmentFields</c>, <c>populationSubsetFields</c>, and
+/// <c>populationAttributeFields</c> for what is known of all of them together. The list of
+/// subsets is left out where there is none, as a name that is not given is.
 /// </para>
 /// </remarks>
 public static class SemanticDocument
@@ -67,9 +69,145 @@ public static class SemanticDocument
     /// <inheritdoc cref="Write(Population)"/>
     public static string Write(PopulationMapping mapping) => JsonSerializer.Serialize(mapping, Options);
 
+    /// <summary>
+    /// Writes a population as it was kept for a person to read: every word of it as it was
+    /// written, with each expression it carries as the line of text <see cref="ExpressionText"/>
+    /// gives. It is for what the history of a population holds, which is shown as it was
+    /// written also where a population is no longer written that way: nothing of it is read
+    /// as a population is read now.
+    /// </summary>
+    /// <param name="document">The text that was kept.</param>
+    /// <exception cref="ArgumentException">The text is no JSON.</exception>
+    public static string WriteAsKeptForReading(string document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        try
+        {
+            return AsLines(JsonNode.Parse(document))?.ToJsonString(Options) ?? "null";
+        }
+        catch (JsonException refusal)
+        {
+            throw new ArgumentException($"The text is not what was kept of a population. {refusal.Message}");
+        }
+
+        // An expression is an object that says which piece it is. One that no longer reads as an expression stays as it is.
+        static JsonNode? AsLines(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject piece when piece["piece"] is JsonValue:
+                    try
+                    {
+                        return JsonValue.Create(ExpressionText.Write(ReadExpression(JsonSerializer.SerializeToElement(piece))));
+                    }
+                    catch (ArgumentException)
+                    {
+                        return piece.DeepClone();
+                    }
+
+                case JsonObject said:
+                    return new JsonObject(said.Select(pair => KeyValuePair.Create(pair.Key, AsLines(pair.Value))));
+
+                case JsonArray listed:
+                    return new JsonArray(listed.Select(AsLines).ToArray());
+
+                default:
+                    return node?.DeepClone();
+            }
+        }
+    }
+
     /// <summary>Reads a population from the text <see cref="Write(Population)"/> gives.</summary>
-    /// <exception cref="ArgumentException">The text is no JSON, or is not what a population is written as.</exception>
-    public static Population ReadPopulation(string text) => Read<Population>("a population", text);
+    /// <exception cref="ArgumentException">
+    /// The text is no JSON, or is not what a population is written as. A field that leads to
+    /// many with a filter, as such a field was written before it could be an expression, is
+    /// told with what to write in its place.
+    /// </exception>
+    public static Population ReadPopulation(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        RefuseAFilteredField(text);
+        return Read<Population>("a population", text);
+    }
+
+    /// <summary>
+    /// Refuses a population one of whose fields that lead to many has a filter, with what to
+    /// write in its place. Such a field was the other side of a relation field with a
+    /// condition on the entities that lead back. It is now an expression that takes some of
+    /// what a field without a condition leads to, so nothing is read from a filter: a
+    /// definition that still states one is told, and is never taken for a field that leads
+    /// to all of them.
+    /// </summary>
+    private static void RefuseAFilteredField(string text)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(text);
+        }
+        catch (JsonException)
+        {
+            // What is no JSON is told as that by the reader.
+            return;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind is not JsonValueKind.Object
+                || !root.TryGetProperty("entityPopulationFields", out var fields)
+                || fields.ValueKind is not JsonValueKind.Array)
+            {
+                return;
+            }
+
+            static string? Said(JsonElement of, string name) =>
+                of.ValueKind is JsonValueKind.Object && of.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.String
+                    ? value.GetString()
+                    : null;
+            var population = Said(root, "pluralId") ?? Said(root, "singularId");
+            foreach (var field in fields.EnumerateArray())
+            {
+                if (field.ValueKind is not JsonValueKind.Object || !field.TryGetProperty("filter", out var filter))
+                {
+                    continue;
+                }
+
+                // The condition as it is written, where it can be read, and the field that leads to all the entities
+                // the filtered one leads to some of: the other side of the same relation field, with no condition.
+                string? condition;
+                try
+                {
+                    condition = ExpressionText.Write(ReadExpression(filter));
+                }
+                catch (ArgumentException)
+                {
+                    condition = null;
+                }
+
+                var (target, relation) = (Said(field, "target"), Said(field, "relation"));
+                var all = fields.EnumerateArray()
+                    .Where(other => other.ValueKind is JsonValueKind.Object
+                        && !other.TryGetProperty("filter", out _)
+                        && !other.TryGetProperty("expression", out _)
+                        && Said(other, "target") == target
+                        && Said(other, "relation") == relation)
+                    .Select(other => Said(other, "id"))
+                    .FirstOrDefault(id => id is not null);
+                var taken = $".where({condition ?? "..."})";
+                throw new ArgumentException(
+                    $"Field '{Said(field, "id")}' of population '{population}' has a filter, which a field that leads to many no " +
+                    "longer takes: it says which entities it leads to by an expression that takes some of what another field " +
+                    "leads to. " +
+                    (all is not null
+                        ? $"In place of its relation and its filter, give it the expression {all}{taken}: field '{all}' leads to " +
+                          $"all the entities that lead back by '{relation}'."
+                        : $"Give the population a field that leads to all the entities of '{target}' that lead back by " +
+                          $"'{relation}', with no filter, and give this one, in place of its relation and its filter, an expression " +
+                          $"that takes some of those: the ID of that field, and then {taken}."));
+            }
+        }
+    }
 
     /// <summary>Reads the mapping of a population from the text <see cref="Write(PopulationMapping)"/> gives.</summary>
     /// <exception cref="ArgumentException">The text is no JSON, or is not what such a mapping is written as.</exception>
@@ -190,6 +328,16 @@ public static class SemanticDocument
             }
         }
 
+        // A population that states no subset says nothing of subsets, so its text is what it was before there were any:
+        // the list is written only where it holds one.
+        if (type.Type == typeof(Population))
+        {
+            foreach (var property in type.Properties.Where(property => property.Name == "populationSubsetFields"))
+            {
+                property.ShouldSerialize = static (_, value) => value is IReadOnlyCollection<PopulationSubsetField> { Count: > 0 };
+            }
+        }
+
         // With expressions as text, a converter stands where the tree would be described.
         if (type.Type == typeof(Expression) && type.Kind is JsonTypeInfoKind.Object)
         {
@@ -202,6 +350,8 @@ public static class SemanticDocument
                     new JsonDerivedType(typeof(FieldExpression), "field"),
                     new JsonDerivedType(typeof(ValueExpression), "value"),
                     new JsonDerivedType(typeof(FunctionExpression), "function"),
+                    new JsonDerivedType(typeof(MembersExpression), "members"),
+                    new JsonDerivedType(typeof(OperationExpression), "operation"),
                 },
             };
         }

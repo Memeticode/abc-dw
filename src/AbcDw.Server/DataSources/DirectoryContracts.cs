@@ -42,17 +42,27 @@ public sealed record DirectoryConnectionStateDto(bool Reached, string? Error, IR
 /// </param>
 public sealed record AllowedDirectoriesDto(string Setting, bool Limited, IReadOnlyList<string> Directories);
 
-/// <summary>A file of the directory of a data source, as it is now.</summary>
+/// <summary>What a directory of a connection holds, as it is now.</summary>
+/// <param name="Directory">
+/// Which directory, as the names of the directories on the way from the connection's with a
+/// <c>/</c> between them, or nothing for the connection's directory itself.
+/// </param>
+/// <param name="Directories">The directories in it, by name in order, each of which can be looked into the same way.</param>
+/// <param name="Files">Its files, by name in order.</param>
+public sealed record DirectoryContentsDto(
+    string Directory, IReadOnlyList<string> Directories, IReadOnlyList<DirectoryFileDto> Files);
+
+/// <summary>A file of a directory of a connection, as it is now.</summary>
 /// <param name="Name">The file's name.</param>
 /// <param name="Size">How many bytes it holds.</param>
 /// <param name="ModifiedAt">When it was last written.</param>
-/// <param name="DatasetId">The dataset whose pattern takes the file, or null when none does.</param>
-public sealed record SourceFileDto(string Name, long Size, DateTimeOffset ModifiedAt, string? DatasetId)
+/// <param name="SourceId">The data source whose pattern takes the file, or null when none does.</param>
+public sealed record DirectoryFileDto(string Name, long Size, DateTimeOffset ModifiedAt, string? SourceId)
 {
-    public static SourceFileDto From(SourceFile file) => new(file.Name, file.Size, file.ModifiedAt, file.DatasetId);
+    public static DirectoryFileDto From(DirectoryFile file) => new(file.Name, file.Size, file.ModifiedAt, file.SourceId);
 }
 
-/// <summary>The start of a file, read as delimited text, for someone who is about to register it.</summary>
+/// <summary>The start of a file, read as delimited text, for someone who is about to make a data source of such files.</summary>
 /// <param name="Name">The file's name.</param>
 /// <param name="Delimiter">The character between the cells of a row: the one that was said, or the one that was found.</param>
 /// <param name="Quote">The character a cell is put in to hold what it otherwise could not, or null for none.</param>
@@ -98,7 +108,7 @@ public sealed record FilePreviewColumnDto(int Position, string? Header, string N
 /// <param name="Scale">How many of those digits are after the decimal point.</param>
 /// <param name="Header">The name the first line of a file gives the column, for a dataset whose files name their columns.</param>
 /// <param name="Position">The place of the column in a row of a file, counted from 1, for a dataset whose files do not.</param>
-public sealed record FileDatasetColumnDto(
+public sealed record FileSourceColumnDto(
     string? Name,
     SqlDataKind? DataKind,
     bool? IsNullable = null,
@@ -108,7 +118,7 @@ public sealed record FileDatasetColumnDto(
     string? Header = null,
     int? Position = null)
 {
-    public static FileDatasetColumnDto From(FileDatasetColumn column) => new(
+    public static FileSourceColumnDto From(FileSourceColumn column) => new(
         column.Column.Name.Name,
         column.Column.DataKind,
         column.Column.IsNullable,
@@ -118,7 +128,7 @@ public sealed record FileDatasetColumnDto(
         column.Header,
         column.Position);
 
-    public FileDatasetColumn ToColumn() => new(
+    public FileSourceColumn ToColumn() => new(
         new SqlColumn
         {
             Name = new SqlColumnName(Name ?? ""),
@@ -132,37 +142,34 @@ public sealed record FileDatasetColumnDto(
         Position);
 }
 
-/// <summary>The request to register files of a data source's directory as a dataset.</summary>
-/// <param name="Id">The ID the dataset is to have.</param>
+/// <summary>Which files of its directory a data source of files reads, and how: the <c>files</c> of the request that makes one.</summary>
 /// <param name="Pattern">The name of its file, or a pattern for the names of its files, in which <c>*</c> stands for any characters and <c>?</c> for any one.</param>
 /// <param name="Delimiter">The character between the cells of a row. A comma when left out.</param>
 /// <param name="Quote">The character a cell is put in to hold what it otherwise could not. A double quote when left out, and none when empty.</param>
 /// <param name="HasHeader">Whether the first line of each file names its columns. True when left out.</param>
-/// <param name="Columns">The columns of the files that the dataset is to have, in order.</param>
-/// <param name="Description">What the dataset holds and what it is for, in plain text, or null for none.</param>
-public sealed record RegisterFileDatasetRequest(
-    string? Id,
+/// <param name="Columns">The columns of the files that the source's table is to have, in order.</param>
+public sealed record FileSourceRequest(
     string? Pattern,
     string? Delimiter = null,
     string? Quote = null,
     bool? HasHeader = null,
-    IReadOnlyList<FileDatasetColumnDto?>? Columns = null,
-    string? Description = null)
+    IReadOnlyList<FileSourceColumnDto?>? Columns = null)
 {
-    /// <summary>The dataset the request asks for. What was left out is left for the rules to refuse.</summary>
+    /// <summary>
+    /// What the request asks for, for the data source of an ID. What was left out is left for
+    /// the rules to refuse.
+    /// </summary>
     /// <exception cref="ArgumentException">The delimiter or the quote is more than one character, or a column says nothing.</exception>
-    public FileDataset ToDataset(string sourceId) => new()
+    public FileSource ToFileSource(string sourceId) => new()
     {
         SourceId = sourceId,
-        Id = Id ?? "",
         Pattern = Pattern ?? "",
         Delimiter = FileText.DelimiterOf(Delimiter) ?? ',',
         Quote = FileText.QuoteOf(Quote),
         HasHeader = HasHeader ?? true,
         Columns = (Columns ?? [])
-            .Select(column => (column ?? throw new ArgumentException("A column of the dataset is missing.")).ToColumn())
+            .Select(column => (column ?? throw new ArgumentException("A column of the files is missing.")).ToColumn())
             .ToArray(),
-        Description = string.IsNullOrWhiteSpace(Description) ? null : Description,
     };
 }
 
@@ -207,16 +214,16 @@ public sealed record DatasetFilesDto(
     string Delimiter,
     string? Quote,
     bool HasHeader,
-    IReadOnlyList<FileDatasetColumnDto> Columns,
+    IReadOnlyList<FileSourceColumnDto> Columns,
     IReadOnlyList<DatasetFileDto> Files,
     string? Error)
 {
-    public static DatasetFilesDto From(FileDataset dataset, IReadOnlyList<DatasetFile> files, string? error) => new(
+    public static DatasetFilesDto From(FileSource dataset, IReadOnlyList<DatasetFile> files, string? error) => new(
         dataset.Pattern,
         dataset.Delimiter.ToString(),
         dataset.Quote?.ToString(),
         dataset.HasHeader,
-        dataset.Columns.Select(FileDatasetColumnDto.From).ToArray(),
+        dataset.Columns.Select(FileSourceColumnDto.From).ToArray(),
         files.Select(DatasetFileDto.From).ToArray(),
         error);
 }

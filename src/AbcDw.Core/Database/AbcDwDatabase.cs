@@ -73,7 +73,7 @@ public sealed class AbcDwDatabase
     public static IReadOnlyList<SqlTable> OwnTables { get; } =
     [
         .. DataSourceRegistry.Tables,
-        .. DirectoryRegistry.Tables,
+        .. FileSourceRegistry.Tables,
         .. DataTransformationRegistry.Tables,
         .. DataRefreshRegistry.Tables,
         .. DataRefreshScheduleRegistry.Tables,

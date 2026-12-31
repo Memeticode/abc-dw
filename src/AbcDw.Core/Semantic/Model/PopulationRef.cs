@@ -5,8 +5,9 @@ namespace AbcDw.Semantic;
 /// </summary>
 /// <remarks>
 /// A population is named by its plural ID: <c>{"population": "calls"}</c>. Some of a
-/// population's entities are no population of their own: they are said by a condition where
-/// they are meant, as the filter of a field, of a node of a query, or of a measure.
+/// population's entities are no population of their own: they are a subset of it, or are
+/// said by a condition where they are meant, as what an expression takes of them with
+/// <c>where</c>, or the filter of a node of a query or of a measure.
 /// </remarks>
 public sealed record PopulationRef
 {

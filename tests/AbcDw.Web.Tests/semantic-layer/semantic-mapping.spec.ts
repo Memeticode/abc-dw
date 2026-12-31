@@ -279,8 +279,8 @@ test('a population says where it is read from in its one form, is read from ther
     entityRelationFields: [{ id: 'customer', target: 'customer' }],
     keyFields: ['order-number'],
     populationAttributeFields: [
-      { id: 'how-many', name: 'Number of orders', kind: 'integer', expression: 'count()' },
-      { id: 'worth', kind: 'number', expression: 'sum(amount)' },
+      { id: 'how-many', name: 'Number of orders', kind: 'integer', expression: 'members().count()' },
+      { id: 'worth', kind: 'number', expression: 'members().sum(amount)' },
     ],
   })
   await page.goto('/semantic-layer/populations/sales-orders')

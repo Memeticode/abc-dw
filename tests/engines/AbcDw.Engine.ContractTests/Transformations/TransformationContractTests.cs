@@ -10,6 +10,8 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
 
     protected DataSourceController Sources => new(Controller);
 
+    protected DatabaseSourceController Databases => new(Controller);
+
     protected ISqlDialect Dialect => Controller.Dialect;
 
     protected static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
@@ -38,7 +40,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
     protected async Task<Orders> CreateOrdersAsync()
     {
         var source = new DataSource { Id = Unique("erp") };
-        await Sources.CreateAsync(source);
+        await Databases.CreateAsync(source);
         var schema = Unique("landed");
         var table = new SqlObjectName(schema, "orders");
         await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
@@ -60,7 +62,7 @@ public abstract class TransformationContractTests(SqlEngineFixture engine) : Sql
             [1L, "acme", 10.5m, new DateOnly(2026, 1, 2)],
             [2L, "globex", 20m, new DateOnly(2026, 1, 3)],
             [3L, "acme", null, new DateOnly(2026, 1, 4)]);
-        await Sources.RegisterAsync(
+        await Databases.RegisterAsync(
             source.Id,
             "orders",
             table,

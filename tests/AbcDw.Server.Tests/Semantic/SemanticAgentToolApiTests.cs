@@ -16,8 +16,8 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
 
     private static readonly string[] SemanticReadingTools =
     [
-        "semantic_get", "semantic_functions", "semantic_population_history", "semantic_population_mapping_history",
-        "semantic_query_page", "semantic_members_page",
+        "semantic_get", "semantic_functions", "semantic_operations", "semantic_population_history",
+        "semantic_population_mapping_history", "semantic_query_page", "semantic_members_page",
     ];
 
     private static readonly string[] SemanticChangingTools =
@@ -77,6 +77,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
                 null,
                 Use("r1", "semantic_get"),
                 Use("r2", "semantic_functions"),
+                Use("r6", "semantic_operations"),
                 Use("r3", "semantic_population_history", """{"id":"customers"}"""),
                 Use("r4", "semantic_query_page", """{"query":{"root":{"id":"customers","kind":"members","source":{"population":"customers"},"fields":[{"id":"number","path":"customer-number"}]}},"limit":5}"""),
                 Use("r5", "semantic_members_page", """{"source":{"population":"customers"},"limit":5}"""))
@@ -85,7 +86,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
         await ReadOnceAnsweredAsync(own.Client, id);
 
         var read = Results(script.Requests[before + 1]);
-        string[] paths = ["/api/semantic", "/api/semantic/functions", "/api/semantic/populations/customers/history"];
+        string[] paths = ["/api/semantic", "/api/semantic/functions", "/api/semantic/operations", "/api/semantic/populations/customers/history"];
         for (var at = 0; at < paths.Length; at++)
         {
             Assert.False(read[at].IsError, read[at].Content);
@@ -96,12 +97,12 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
 
         // What the API refuses its user is told to the agent as it is told to them: by a query it wrote, and by the
         // list of the customers that is made for it.
-        Assert.All(read.Skip(3), refused =>
+        Assert.All(read.Skip(4), refused =>
         {
             Assert.True(refused.IsError);
             Assert.Contains("Population 'customers' has no mapping, so its entities cannot be read. Map the population to a dataset.", refused.Content);
         });
-        Assert.Equal(5, read.Length);
+        Assert.Equal(6, read.Length);
     }
 
     [Fact]
@@ -136,20 +137,21 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
             HttpStatusCode.OK);
 
         // The tool says an expression is a line of text, and that is what the agent sends: the open orders of a customer
-        // are its orders whose status is open, said as the filter of the field that leads to them.
+        // are those of its orders whose status is open, said as the expression of the field that leads to them.
         script
             .Says(null, List("l1", "semantic_layer"))
             .Says(null, Use(
                 "p1",
                 "semantic_population_save",
-                """{"id":"customers","definition":{"singularId":"customer","pluralId":"customers","entityAttributeFields":[{"id":"customer-number","kind":"integer"}],"entityPopulationFields":[{"id":"open-orders","target":"sales-orders","relation":"customer","filter":"equals(status, \"open\")"}],"keyFields":["customer-number"]}}"""))
+                """{"id":"customers","definition":{"singularId":"customer","pluralId":"customers","entityAttributeFields":[{"id":"customer-number","kind":"integer"}],"entityPopulationFields":[{"id":"orders","target":"sales-orders","relation":"customer"},{"id":"open-orders","target":"sales-orders","expression":"orders.where(equals(status, \"open\"))"}],"keyFields":["customer-number"]}}"""))
             .Says("I have proposed the field.")
             .Says("That is done.");
         var chat = await AskAsync(own.Client, "Please give a customer its open sales orders.");
         var save = JsonNode.Parse(Assert.Single(Results(script.Requests[1])).Content)!["tools"]!.AsArray()
             .Single(tool => tool!["name"]!.GetValue<string>() == "semantic_population_save")!;
         Assert.Contains("An expression is written as a line of text.", save.ToJsonString());
-        Assert.Contains("Which of the entities that lead back the field leads to", save.ToJsonString());
+        Assert.Contains("A field has no filter: which entities it leads to is said this way.", save.ToJsonString());
+        Assert.DoesNotContain("\"filter\"", save["input"]!["properties"]!["definition"]!["properties"]!["entityPopulationFields"]!.ToJsonString());
         Assert.Contains("The plural ID of the population whose entities the field leads to, such as sales_orders.", save.ToJsonString());
         Assert.Contains("The singular ID of the population the field leads to one entity of, such as customer.", save.ToJsonString());
 
@@ -160,7 +162,7 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
 
         // What is saved is the tree, and the agent reads the line back when it asks for text.
         var saved = (await ReadAsync(await own.Client.GetAsync("/api/semantic"), HttpStatusCode.OK))["populations"]![0]!;
-        Assert.Equal("equals", saved["entityPopulationFields"]![0]!["filter"]!["function"]!.GetValue<string>());
+        Assert.Equal("where", saved["entityPopulationFields"]![1]!["expression"]!["operation"]!.GetValue<string>());
         var before = script.Requests.Count;
         script
             .Says(
@@ -173,10 +175,9 @@ public sealed class SemanticAgentToolApiTests(ApiFixture api) : AgentApiTests(ap
 
         var read = Results(script.Requests[before + 1]);
         Assert.False(read[0].IsError, read[0].Content);
-        Assert.Equal(
-            "equals(status, \"open\")", JsonNode.Parse(read[0].Content)!["populations"]![0]!["entityPopulationFields"]![0]!["filter"]!.GetValue<string>());
+        const string open = "orders.where(equals(status, \"open\"))";
+        Assert.Equal(open, JsonNode.Parse(read[0].Content)!["populations"]![0]!["entityPopulationFields"]![1]!["expression"]!.GetValue<string>());
         Assert.False(read[1].IsError, read[1].Content);
-        Assert.Equal(
-            "equals(status, \"open\")", JsonNode.Parse(read[1].Content)![0]!["definition"]!["entityPopulationFields"]![0]!["filter"]!.GetValue<string>());
+        Assert.Equal(open, JsonNode.Parse(read[1].Content)![0]!["definition"]!["entityPopulationFields"]![1]!["expression"]!.GetValue<string>());
     }
 }

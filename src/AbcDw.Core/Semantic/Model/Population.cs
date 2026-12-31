@@ -21,19 +21,20 @@ namespace AbcDw.Semantic;
 /// </para>
 /// <para>
 /// It also says what is known about all of them together, with its population fields: the
-/// segments they can be told apart by, and the attributes that are worked out for them
-/// together. Such a field is worked out over the members at hand each time it is asked: the
-/// same count is the number of all calls when it is asked of all of them, the number of hot
-/// calls when it is asked of those, and the number of a person's calls when it is asked of
-/// the calls a person leads to. Those fields are of all and not of one, so they do not share
-/// their IDs with the entity fields: a segment <c>status</c> can be drawn from the field
-/// <c>status</c>.
+/// segments they can be told apart by, the subsets that hold some of them, and the attributes
+/// that are worked out for them together. Such a field is worked out over the members at hand
+/// each time it is asked: the same count is the number of all calls when it is asked of all
+/// of them, the number of hot calls when it is asked of those, and the number of a person's
+/// calls when it is asked of the calls a person leads to. Those fields are of all and not of
+/// one, so they do not share their IDs with the entity fields: a segment <c>status</c> can be
+/// drawn from the field <c>status</c>.
 /// </para>
 /// <para>
 /// Where the entities are read from is no part of it: that is for a mapping to say, and a
 /// population can be defined before anything is mapped. Some of its entities are no
-/// population of their own: they are said by a condition where they are meant, as the filter
-/// of a field, of a node of a query, or of a measure.
+/// population of their own: they are a subset, a field of this one, or are said by a
+/// condition where they are meant, as what an expression takes of them with <c>where</c>,
+/// or the filter of a node of a query or of a measure.
 /// </para>
 /// </remarks>
 public sealed record Population
@@ -111,26 +112,33 @@ public sealed record Population
     /// <summary>What each entity has that all of them can be told apart by.</summary>
     public IReadOnlyList<PopulationSegmentField> PopulationSegmentFields { get; init; } = [];
 
+    /// <summary>Some of them, each said once and taken of whichever of them are at hand.</summary>
+    public IReadOnlyList<PopulationSubsetField> PopulationSubsetFields { get; init; } = [];
+
     /// <summary>What is known as a value about all of them together, and about any part of them.</summary>
     public IReadOnlyList<PopulationAttributeField> PopulationAttributeFields { get; init; } = [];
 
     /// <summary>
     /// The IDs of the population fields in the order they are shown in, which runs across
-    /// segments and attributes. It is for showing only. A field it leaves out comes after
-    /// those it lists: segments first, then attributes, each as its own list has them. Null
-    /// when the fields are shown that way throughout.
+    /// segments, subsets, and attributes. It is for showing only. A field it leaves out comes
+    /// after those it lists: segments first, then subsets, then attributes, each as its own
+    /// list has them. Null when the fields are shown that way throughout.
     /// </summary>
     public IReadOnlyList<string>? PopulationFieldOrder { get; init; }
 
     /// <summary>The segment with an ID, or null when the population has none.</summary>
     public PopulationSegmentField? FindSegment(string id) => PopulationSegmentFields.FirstOrDefault(each => each.Id == id);
 
+    /// <summary>The subset with an ID, or null when the population has none.</summary>
+    public PopulationSubsetField? FindSubset(string id) => PopulationSubsetFields.FirstOrDefault(each => each.Id == id);
+
     /// <summary>The attribute of all of them with an ID, or null when the population has none.</summary>
     public PopulationAttributeField? FindAttribute(string id) => PopulationAttributeFields.FirstOrDefault(each => each.Id == id);
 
     /// <summary>
     /// The attribute a name stands for in the expression of one of the population's
-    /// attributes, where the name stands outside every function that makes one of many: the
+    /// attributes or subsets, where the name stands outside every pair of brackets that is
+    /// about one entity, those of an operation and of a function that makes one of many: the
     /// attribute of that ID. Null where there is none, and the name is a field of the entity,
     /// as it is everywhere else. An attribute's own ID is the field of the entity that goes
     /// by it, where there is one: an attribute is worked out from others, and not from itself.
@@ -254,6 +262,12 @@ public sealed record Population
 
         var ofAll = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in PopulationSegmentFields)
+        {
+            field.Check(Reference);
+            CheckIsNewOfAll(ofAll, field.Id);
+        }
+
+        foreach (var field in PopulationSubsetFields)
         {
             field.Check(Reference);
             CheckIsNewOfAll(ofAll, field.Id);

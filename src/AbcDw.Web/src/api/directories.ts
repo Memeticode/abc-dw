@@ -3,7 +3,7 @@ import type { DataKind } from './dataKinds'
 import type { Preview } from './preview'
 
 // The endpoints of the API for directories and files, with the shapes they take and return:
-// connections to directories, the files of a source that is a directory, and datasets of files.
+// connections to directories, what a directory holds, and the sources of files with their loads.
 
 /** A connection to a directory as it was recorded. It has no login and no password. */
 export interface DirectoryConnection {
@@ -33,13 +33,22 @@ export interface AllowedDirectories {
   directories: string[]
 }
 
-/** A file of the directory of a source, as it is now. */
-export interface SourceFile {
+/** A file of a directory of a connection, as it is now. */
+export interface DirectoryFile {
   name: string
   size: number
   modifiedAt: string
-  /** The dataset whose pattern takes the file, or null when none does. */
-  datasetId: string | null
+  /** The source whose pattern takes the file, or null when none does. */
+  sourceId: string | null
+}
+
+/** What a directory of a connection holds, as it is now. */
+export interface DirectoryContents {
+  /** Which directory, from the connection's, with a / between the names on the way. Empty for the connection's own. */
+  directory: string
+  /** The directories in it, each of which can be looked into the same way. */
+  directories: string[]
+  files: DirectoryFile[]
 }
 
 /** A column of a file as its start shows it. */
@@ -79,7 +88,7 @@ export interface FilePreviewRequest {
 }
 
 /** A column of a dataset of files, and where it is found in a file. */
-export interface FileDatasetColumn {
+export interface FileSourceColumn {
   name: string
   dataKind: DataKind
   isNullable: boolean
@@ -92,19 +101,32 @@ export interface FileDatasetColumn {
   position?: number | null
 }
 
-export interface RegisterFileDatasetRequest {
-  id: string
+export interface FileSourceFiles {
   /** The name of its file, or a pattern for the names of its files, with * for any characters and ? for any one. */
   pattern: string
   delimiter: string
   /** Empty for none. */
   quote: string
   hasHeader: boolean
-  columns: FileDatasetColumn[]
-  description?: string | null
+  columns: FileSourceColumn[]
 }
 
-/** What a file is to the dataset whose pattern takes it. */
+/**
+ * What a new source of files is to be: one feed, which is the files of one directory of a
+ * connection that a pattern takes, read one way into one table of the source's own ID.
+ */
+export interface NewFileSource {
+  id: string
+  connectionId: string
+  /** Where the files are from the connection's directory. Empty for the connection's own. */
+  directory: string
+  /** What the source holds and what it is for, or null for none. */
+  description?: string | null
+  /** Which files of the directory it reads, and how. */
+  files: FileSourceFiles
+}
+
+/** What a file is to the source whose pattern takes it. */
 export type DatasetFileState = 'New' | 'Loaded' | 'Changed' | 'Gone'
 
 /** A file of a dataset: one in the directory that its pattern takes, or one a load copied. */
@@ -126,7 +148,7 @@ export interface DatasetFiles {
   delimiter: string
   quote: string | null
   hasHeader: boolean
-  columns: FileDatasetColumn[]
+  columns: FileSourceColumn[]
   files: DatasetFile[]
   /** Why the directory could not be read, or null when it was. The files are then those the loads copied. */
   error: string | null
@@ -177,8 +199,9 @@ export function patternTakes(pattern: string, fileName: string): boolean {
 
 /**
  * The keys under which answers are cached. Everything about one connection is under
- * ['directory-connections', id]. What is about the files of a source or of a dataset is under
- * the keys of the source and the dataset, so that what makes those stale makes these stale too.
+ * ['directory-connections', id], with what one of its directories holds. What is about the files
+ * and the loads of a source is under the key of the source, so that what makes that stale makes
+ * these stale too.
  */
 export const directoryKeys = {
   all: ['directory-connections'] as const,
@@ -186,19 +209,16 @@ export const directoryKeys = {
   definition: (id: string) => ['directory-connections', id, 'definition'] as const,
   state: (id: string) => ['directory-connections', id, 'state'] as const,
   allowed: ['directories-allowed'] as const,
-  files: (sourceId: string) => ['data-sources', sourceId, 'files'] as const,
-  preview: (sourceId: string, name: string, request: FilePreviewRequest) =>
-    ['data-sources', sourceId, 'files', name, request] as const,
-  datasetFiles: (sourceId: string, datasetId: string) => ['data-sources', sourceId, 'datasets', datasetId, 'files'] as const,
-  datasetLoads: (sourceId: string, datasetId: string) => ['data-sources', sourceId, 'datasets', datasetId, 'loads'] as const,
+  contents: (id: string, directory: string) => ['directory-connections', id, 'contents', directory] as const,
+  preview: (id: string, directory: string, name: string, request: FilePreviewRequest) =>
+    ['directory-connections', id, 'contents', directory, name, request] as const,
+  sourceFiles: (sourceId: string) => ['data-sources', sourceId, 'files'] as const,
+  sourceLoads: (sourceId: string) => ['data-sources', sourceId, 'loads'] as const,
 }
 
 const pathOf = (id: string) => `/directory-connections/${encodeURIComponent(id)}`
 
 const sourcePathOf = (sourceId: string) => `/data-sources/${encodeURIComponent(sourceId)}`
-
-const datasetPathOf = (sourceId: string, datasetId: string) =>
-  `${sourcePathOf(sourceId)}/datasets/${encodeURIComponent(datasetId)}`
 
 export const getAllowedDirectories = () => api.get<AllowedDirectories>('/administration/directories')
 
@@ -227,39 +247,43 @@ export const previewDropDirectoryConnection = (id: string) => api.delete<Preview
 
 export const dropDirectoryConnection = (id: string) => api.delete<void>(pathOf(id))
 
-/** The files the directory of a source holds now, each with the dataset that takes it, when one does. */
-export const listSourceFiles = (sourceId: string) => api.get<SourceFile[]>(`${sourcePathOf(sourceId)}/files`)
+/** What a directory of a connection holds now: its directories, and its files, each with the source that reads it, when one does. */
+export const getDirectoryContents = (id: string, directory: string) =>
+  api.get<DirectoryContents>(`${pathOf(id)}/contents?${new URLSearchParams({ directory }).toString()}`)
 
-/** The start of a file of a source's directory, read as it is said to be written. Nothing is kept. */
-export const previewFile = (sourceId: string, name: string, request: FilePreviewRequest, limit = 50) => {
-  const query = new URLSearchParams({ quote: request.quote, hasHeader: String(request.hasHeader), limit: String(limit) })
+/** The start of a file of a directory of a connection, read as it is said to be written. Nothing is kept. */
+export const previewFile = (id: string, directory: string, name: string, request: FilePreviewRequest, limit = 50) => {
+  const query = new URLSearchParams({
+    directory,
+    quote: request.quote,
+    hasHeader: String(request.hasHeader),
+    limit: String(limit),
+  })
   if (request.delimiter !== '') {
     query.set('delimiter', request.delimiter)
   }
 
-  return api.get<FilePreview>(`${sourcePathOf(sourceId)}/files/${encodeURIComponent(name)}/preview?${query.toString()}`)
+  return api.get<FilePreview>(`${pathOf(id)}/files/${encodeURIComponent(name)}/preview?${query.toString()}`)
 }
 
-export const previewRegisterFileDataset = (sourceId: string, request: RegisterFileDatasetRequest) =>
-  api.post<Preview>(`${sourcePathOf(sourceId)}/file-datasets?preview=true`, request)
+/** What making a source of files would do. */
+export const previewCreateFileSource = (source: NewFileSource) => api.post<Preview>('/data-sources?preview=true', source)
 
-export const registerFileDataset = (sourceId: string, request: RegisterFileDatasetRequest) =>
-  api.post<DatasetFiles>(`${sourcePathOf(sourceId)}/file-datasets`, request)
+/** Makes a source of files, with its one table. No rows are copied: a load does that. */
+export const createFileSource = (source: NewFileSource) => api.post<unknown>('/data-sources', source)
 
-/** How the files of a dataset are read, and its files, each new, loaded, changed, or gone. */
-export const getDatasetFiles = (sourceId: string, datasetId: string) =>
-  api.get<DatasetFiles>(`${datasetPathOf(sourceId, datasetId)}/files`)
+/** How the files of a source of files are read, and its files, each new, loaded, changed, or gone. */
+export const getSourceFiles = (sourceId: string) => api.get<DatasetFiles>(`${sourcePathOf(sourceId)}/files`)
 
-/** The loads of a dataset, the latest first. */
-export const getDatasetLoads = (sourceId: string, datasetId: string) =>
-  api.get<DatasetLoad[]>(`${datasetPathOf(sourceId, datasetId)}/loads`)
+/** The loads of a source of files, the latest first. */
+export const getSourceLoads = (sourceId: string) => api.get<DatasetLoad[]>(`${sourcePathOf(sourceId)}/loads`)
 
 /**
- * Loads a dataset from its files, and answers when the load has ended, with the load as it
- * was recorded. One that failed is answered the same way, and says why.
+ * Loads a source of files from its files, and answers when the load has ended, with the load
+ * as it was recorded. One that failed is answered the same way, and says why.
  */
-export const startDatasetLoad = (sourceId: string, datasetId: string, type: DatasetLoadType, why = '') =>
-  api.post<DatasetLoad>(`${datasetPathOf(sourceId, datasetId)}/loads`, {
+export const startSourceLoad = (sourceId: string, type: DatasetLoadType, why = '') =>
+  api.post<DatasetLoad>(`${sourcePathOf(sourceId)}/loads`, {
     type,
     comment: why.trim() === '' ? undefined : why,
   })

@@ -25,32 +25,37 @@ public sealed class DirectoryApiTests(ApiFixture api) : ApiTests(api)
         return path;
     }
 
-    /// <summary>A connection to a directory of its own, and a data source that is its directory <c>exports</c>.</summary>
-    private async Task<(string Connection, string Source, string Directory)> CreateSourceAsync()
+    /// <summary>
+    /// A connection to a directory of its own, with the ID a data source of the orders in its
+    /// directory <c>exports</c> is to have.
+    /// </summary>
+    private async Task<(string Connection, string Source, string Directory)> CreateConnectionAsync()
     {
         var path = CreateDirectory();
         var connection = Unique("share");
-        var source = Unique("exports");
         await ReadAsync(
             await Client.PostAsJsonAsync("/api/directory-connections", new { id = connection, path }), HttpStatusCode.Created);
-        await ReadAsync(
-            await Client.PostAsJsonAsync("/api/data-sources", new { id = source, connectionId = connection, directory = "exports" }),
-            HttpStatusCode.Created);
-        return (connection, source, Path.Combine(path, "exports"));
+        return (connection, Unique("orders"), Path.Combine(path, "exports"));
     }
 
-    private static object Orders(string pattern = "orders_*.csv") => new
+    /// <summary>The request that makes a data source of the orders in the directory <c>exports</c> of a connection.</summary>
+    private static object Orders(string id, string connection, string pattern = "orders_*.csv") => new
     {
-        id = "orders",
-        pattern,
-        columns = new object[]
-        {
-            new { name = "order_id", dataKind = "Int64", isNullable = false, header = "Order ID" },
-            new { name = "customer", dataKind = "String", header = "Customer" },
-            new { name = "amount", dataKind = "Decimal", header = "Amount" },
-            new { name = "ordered_on", dataKind = "Date", header = "Ordered On" },
-        },
+        id,
+        connectionId = connection,
+        directory = "exports",
         description = "What finance exports each night.",
+        files = new
+        {
+            pattern,
+            columns = new object[]
+            {
+                new { name = "order_id", dataKind = "Int64", isNullable = false, header = "Order ID" },
+                new { name = "customer", dataKind = "String", header = "Customer" },
+                new { name = "amount", dataKind = "Decimal", header = "Amount" },
+                new { name = "ordered_on", dataKind = "Date", header = "Ordered On" },
+            },
+        },
     };
 
     [Fact]
@@ -119,27 +124,20 @@ public sealed class DirectoryApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task FilesOfADirectoryAreLookedAtRegisteredLoadedAndReadAsADatasetIs()
+    public async Task FilesOfADirectoryAreLookedAtMadeADataSourceOfLoadedAndReadAsADatasetIs()
     {
-        var (connection, source, directory) = await CreateSourceAsync();
+        var (connection, source, directory) = await CreateConnectionAsync();
 
-        // The source is a directory, and says so wherever it is read.
-        var read = await GetAsync($"/api/data-sources/{source}");
-        Assert.Equal(
-            ("Directory", connection, "exports"),
-            (read["type"]!.GetValue<string>(), read["connectionId"]!.GetValue<string>(), read["directory"]!.GetValue<string>()));
-        Assert.Null(read["database"]);
-        var listed = (await GetAsync("/api/data-sources")).AsArray().Single(each => each!["id"]!.GetValue<string>() == source)!;
-        Assert.Equal(("Directory", "exports"), (listed["type"]!.GetValue<string>(), listed["directory"]!.GetValue<string>()));
-        Assert.True((await GetAsync($"/api/data-sources/{source}/state"))["reached"]!.GetValue<bool>());
-        Assert.Empty((await GetAsync($"/api/data-sources/{source}/relations")).AsArray());
-
-        // A file is looked at before it is registered: its columns, what each could be, and its first rows.
+        // What the directory holds is looked at before any source reads it: its directories, its files, and what a file says.
         File.WriteAllText(Path.Combine(directory, "orders_01.csv"), Header + "1,acme,10.5,2026-01-02\n2,globex,20,2026-01-03\n");
-        var file = Assert.Single((await GetAsync($"/api/data-sources/{source}/files")).AsArray())!;
+        var top = await GetAsync($"/api/directory-connections/{connection}/contents");
+        Assert.Equal(("", "exports"), (top["directory"]!.GetValue<string>(), Assert.Single(top["directories"]!.AsArray())!.GetValue<string>()));
+        Assert.Empty(top["files"]!.AsArray());
+        var contents = await GetAsync($"/api/directory-connections/{connection}/contents?directory=exports");
+        var file = Assert.Single(contents["files"]!.AsArray())!;
         Assert.Equal("orders_01.csv", file["name"]!.GetValue<string>());
-        Assert.Null(file["datasetId"]);
-        var preview = await GetAsync($"/api/data-sources/{source}/files/orders_01.csv/preview?limit=1");
+        Assert.Null(file["sourceId"]);
+        var preview = await GetAsync($"/api/directory-connections/{connection}/files/orders_01.csv/preview?directory=exports&limit=1");
         Assert.Equal((",", "\"", true, true), (
             preview["delimiter"]!.GetValue<string>(), preview["quote"]!.GetValue<string>(), preview["hasHeader"]!.GetValue<bool>(),
             preview["hasMoreRows"]!.GetValue<bool>()));
@@ -151,71 +149,108 @@ public sealed class DirectoryApiTests(ApiFixture api) : ApiTests(api)
             Assert.Single(preview["rows"]!.AsArray())!.AsArray().Select(cell => cell!.GetValue<string>()));
         Assert.Empty(preview["problems"]!.AsArray());
 
-        // Registering says what it would do, and then makes the dataset, with no row in it.
+        // Making the source says what it would do, and then makes it whole: the source and its one table, with no row in it.
         var plan = await ReadAsync(
-            await Client.PostAsJsonAsync($"/api/data-sources/{source}/file-datasets?preview=true", Orders()), HttpStatusCode.OK);
+            await Client.PostAsJsonAsync("/api/data-sources?preview=true", Orders(source, connection)), HttpStatusCode.OK);
         Assert.True(plan["wouldSucceed"]!.GetValue<bool>(), plan.ToJsonString());
-        Assert.Contains(Texts(plan["steps"], "description"), step => step.StartsWith($"Create table ingest_{source}.orders ", StringComparison.Ordinal));
-        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/orders"), HttpStatusCode.NotFound);
-        var registered = await ReadAsync(
-            await Client.PostAsJsonAsync($"/api/data-sources/{source}/file-datasets", Orders()), HttpStatusCode.Created);
-        Assert.Equal(("orders_*.csv", ",", true), (
-            registered["pattern"]!.GetValue<string>(), registered["delimiter"]!.GetValue<string>(), registered["hasHeader"]!.GetValue<bool>()));
-        Assert.Equal(["Order ID", "Customer", "Amount", "Ordered On"], Texts(registered["columns"], "header"));
-        Assert.Equal(["New"], Texts(registered["files"], "state"));
-        Assert.Equal(registered.ToJsonString(), (await GetAsync($"/api/data-sources/{source}/datasets/orders/files")).ToJsonString());
+        Assert.Contains(
+            Texts(plan["steps"], "description"),
+            step => step.StartsWith($"Create table ingest_{source}.{source} ", StringComparison.Ordinal));
+        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}"), HttpStatusCode.NotFound);
+        var made = await ReadAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", Orders(source, connection)), HttpStatusCode.Created);
+        Assert.Equal(
+            ("Directory", connection, "exports", "What finance exports each night."),
+            (made["type"]!.GetValue<string>(), made["connectionId"]!.GetValue<string>(), made["directory"]!.GetValue<string>(),
+                made["description"]!.GetValue<string>()));
+        Assert.Equal([source], Texts(made["datasets"], "id"));
 
-        // It is a dataset like any other: read with its columns, two of them its own, and nothing wrong with it.
-        var dataset = await GetAsync($"/api/data-sources/{source}/datasets/orders");
+        // The source says what it is wherever it is read.
+        var read = await GetAsync($"/api/data-sources/{source}");
+        Assert.Equal(made.ToJsonString(), read.ToJsonString());
+        Assert.Null(read["database"]);
+        var listed = (await GetAsync("/api/data-sources")).AsArray().Single(each => each!["id"]!.GetValue<string>() == source)!;
+        Assert.Equal(("Directory", "exports"), (listed["type"]!.GetValue<string>(), listed["directory"]!.GetValue<string>()));
+        Assert.True((await GetAsync($"/api/data-sources/{source}/state"))["reached"]!.GetValue<bool>());
+
+        // It reads no database, so it has no tables and views to look at or to register.
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/relations"), HttpStatusCode.Conflict, "is a data source of files");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/relations/ingest_{source}/{source}/constraints"),
+            HttpStatusCode.Conflict,
+            "is a data source of files");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/data-sources/{source}/diagram"), HttpStatusCode.Conflict, "is a data source of files");
+        var files = await GetAsync($"/api/data-sources/{source}/files");
+        Assert.Equal(("orders_*.csv", ",", true), (
+            files["pattern"]!.GetValue<string>(), files["delimiter"]!.GetValue<string>(), files["hasHeader"]!.GetValue<bool>()));
+        Assert.Equal(["Order ID", "Customer", "Amount", "Ordered On"], Texts(files["columns"], "header"));
+        Assert.Equal(["New"], Texts(files["files"], "state"));
+        Assert.Equal(
+            source,
+            (await GetAsync($"/api/directory-connections/{connection}/contents?directory=exports"))["files"]![0]!["sourceId"]!
+            .GetValue<string>());
+
+        // Its table is a dataset like any other, of the source's own ID: read with its columns, two of them its own.
+        var dataset = await GetAsync($"/api/data-sources/{source}/datasets/{source}");
         Assert.Equal(
             ["order_id", "customer", "amount", "ordered_on", "_source_file", "_loaded_at"], Texts(dataset["columns"], "name"));
-        Assert.Equal(
-            ($"ingest_{source}", "What finance exports each night."),
-            (dataset["backingRelation"]!["schema"]!.GetValue<string>(), dataset["description"]!.GetValue<string>()));
+        Assert.Equal($"ingest_{source}", dataset["backingRelation"]!["schema"]!.GetValue<string>());
         Assert.Empty(dataset["problems"]!.AsArray());
         Assert.Null(dataset["readRefusal"]);
-        Assert.Empty((await GetAsync($"/api/data-sources/{source}/relations/ingest_{source}/orders/constraints")).AsArray());
-        Assert.Equal("orders", (await GetAsync($"/api/data-sources/{source}/files"))[0]!["datasetId"]!.GetValue<string>());
 
         // A load copies the rows, under the name of whoever started it.
-        var load = await ReadAsync(
-            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets/orders/loads", new { }), HttpStatusCode.OK);
+        var load = await ReadAsync(await Client.PostAsJsonAsync($"/api/data-sources/{source}/loads", new { }), HttpStatusCode.OK);
         Assert.Equal((1, "Incremental", "Succeeded", 1, 2L, ApiFixture.UserName), (
             load["number"]!.GetValue<int>(), load["type"]!.GetValue<string>(), load["status"]!.GetValue<string>(),
             load["filesLoaded"]!.GetValue<int>(), load["rowsAdded"]!.GetValue<long>(), load["startedBy"]!.GetValue<string>()));
-        var rows = await GetAsync($"/api/data-sources/{source}/datasets/orders/rows?sort=order_id&filter=customer:Equal:globex");
+        var rows = await GetAsync($"/api/data-sources/{source}/datasets/{source}/rows?sort=order_id&filter=customer:Equal:globex");
         Assert.Equal(["2"], Column(rows, "order_id"));
         Assert.Equal(["orders_01.csv"], Column(rows, "_source_file"));
 
         // A file that is refused fails the load, which is answered and recorded all the same, and copies nothing.
         File.WriteAllText(Path.Combine(directory, "orders_02.csv"), Header + "3,initech,thirty,2026-01-04\n");
-        var failed = await ReadAsync(
-            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets/orders/loads", new { }), HttpStatusCode.OK);
+        var failed = await ReadAsync(await Client.PostAsJsonAsync($"/api/data-sources/{source}/loads", new { }), HttpStatusCode.OK);
         Assert.Equal((2, "Failed", 0L), (
             failed["number"]!.GetValue<int>(), failed["status"]!.GetValue<string>(), failed["rowsAdded"]!.GetValue<long>()));
         Assert.StartsWith("Line 2 of file orders_02.csv was refused. Column 'Amount': ", failed["error"]!.GetValue<string>());
-        var loads = await GetAsync($"/api/data-sources/{source}/datasets/orders/loads");
-        var files = await GetAsync($"/api/data-sources/{source}/datasets/orders/files");
-        Assert.Equal(new[] { "Failed", "Succeeded" }, Texts(loads, "status"));
-        Assert.Equal(new[] { "Loaded", "New" }, Texts(files["files"], "state"));
+        Assert.Equal(new[] { "Failed", "Succeeded" }, Texts(await GetAsync($"/api/data-sources/{source}/loads"), "status"));
+        Assert.Equal(new[] { "Loaded", "New" }, Texts((await GetAsync($"/api/data-sources/{source}/files"))["files"], "state"));
 
-        // Put right, a reload leaves the dataset holding what the directory holds, and why is kept.
+        // Put right, a reload leaves the table holding what the directory holds, and why is kept.
         File.WriteAllText(Path.Combine(directory, "orders_02.csv"), Header + "3,initech,30,2026-01-04\n");
         var reload = await ReadAsync(
-            await Client.PostAsJsonAsync(
-                $"/api/data-sources/{source}/datasets/orders/loads", new { type = "Reload", comment = "The export was fixed" }),
+            await Client.PostAsJsonAsync($"/api/data-sources/{source}/loads", new { type = "Reload", comment = "The export was fixed" }),
             HttpStatusCode.OK);
         Assert.Equal(("Reload", "Succeeded", 2, 3L, 2L, "The export was fixed"), (
             reload["type"]!.GetValue<string>(), reload["status"]!.GetValue<string>(), reload["filesLoaded"]!.GetValue<int>(),
             reload["rowsAdded"]!.GetValue<long>(), reload["rowsRemoved"]!.GetValue<long>(), reload["comment"]!.GetValue<string>()));
-        Assert.Equal(3, (await GetAsync($"/api/data-sources/{source}/datasets/orders/rows"))["totalRowCount"]!.GetValue<int>());
+        Assert.Equal(3, (await GetAsync($"/api/data-sources/{source}/datasets/{source}/rows"))["totalRowCount"]!.GetValue<int>());
 
-        // The dataset, the source, and the connection go as those of a database do, and the files stay.
+        // Another kind of file of the same directory is a source of its own, and a file is read by one source.
+        var returns = Unique("returns");
+        File.WriteAllText(Path.Combine(directory, "returns.csv"), Header);
+        await ReadAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", Orders(returns, connection, "returns.csv")), HttpStatusCode.Created);
         await AssertProblemAsync(
-            await Client.DeleteAsync($"/api/directory-connections/{connection}"), HttpStatusCode.Conflict, "still used by data source");
-        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/data-sources/{source}/datasets/orders")).StatusCode);
-        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/orders/files"), HttpStatusCode.NotFound);
+            await Client.PostAsJsonAsync("/api/data-sources", Orders(Unique("all"), connection, "*.csv")),
+            HttpStatusCode.Conflict,
+            "A file is read by one data source.");
+
+        // The source is dropped whole, with its table, its connection stays while a source reads it, and the files stay.
+        await AssertProblemAsync(
+            await Client.DeleteAsync($"/api/directory-connections/{connection}"), HttpStatusCode.Conflict, "still used by data sources");
+        await AssertProblemAsync(
+            await Client.DeleteAsync($"/api/data-sources/{source}/datasets/{source}"),
+            HttpStatusCode.Conflict,
+            "It goes when the data source is dropped.");
+        var dropping = await ReadAsync(await Client.DeleteAsync($"/api/data-sources/{source}?preview=true"), HttpStatusCode.OK);
+        Assert.True(dropping["wouldSucceed"]!.GetValue<bool>(), dropping.ToJsonString());
         Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/data-sources/{source}")).StatusCode);
+        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}/files"), HttpStatusCode.NotFound);
+        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/{source}"), HttpStatusCode.NotFound);
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/data-sources/{returns}")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"/api/directory-connections/{connection}")).StatusCode);
         Assert.True(File.Exists(Path.Combine(directory, "orders_01.csv")));
     }
@@ -223,13 +258,14 @@ public sealed class DirectoryApiTests(ApiFixture api) : ApiTests(api)
     [Fact]
     public async Task AFileIsShownAsItIsWrittenWhateverItsDelimiterAndWhetherOrNotItNamesItsColumns()
     {
-        var (_, source, directory) = await CreateSourceAsync();
+        var (connection, _, directory) = await CreateConnectionAsync();
         File.WriteAllText(
             Path.Combine(directory, "stock.txt"),
             "0042;Bolt, M8;true;2026-03-31T13:45:00\n0043;'Nut; M8';false;\n",
             new UTF8Encoding(true));
 
-        var preview = await GetAsync($"/api/data-sources/{source}/files/stock.txt/preview?quote=%27&hasHeader=false");
+        var preview = await GetAsync(
+            $"/api/directory-connections/{connection}/files/stock.txt/preview?directory=exports&quote=%27&hasHeader=false");
 
         Assert.Equal((";", "'", false, false), (
             preview["delimiter"]!.GetValue<string>(), preview["quote"]!.GetValue<string>(), preview["hasHeader"]!.GetValue<bool>(),
@@ -244,57 +280,74 @@ public sealed class DirectoryApiTests(ApiFixture api) : ApiTests(api)
     }
 
     [Fact]
-    public async Task WhatIsAskedOfWhatIsNotThereOrIsNoDirectoryIsRefused()
+    public async Task WhatIsAskedOfWhatIsNotThereOrIsNoSourceOfFilesIsRefused()
     {
-        var (connection, source, _) = await CreateSourceAsync();
+        var (connection, source, _) = await CreateConnectionAsync();
         var database = Unique("erp");
         await ReadAsync(await Client.PostAsJsonAsync("/api/data-sources", new { id = database }), HttpStatusCode.Created);
 
-        await AssertProblemAsync(
-            await Client.GetAsync($"/api/data-sources/{database}/files"), HttpStatusCode.Conflict, "is not a directory");
-        await AssertProblemAsync(
-            await Client.PostAsJsonAsync($"/api/data-sources/{database}/file-datasets", Orders()),
-            HttpStatusCode.Conflict,
-            "is not a directory");
+        // A source that reads a database has no files and no loads, and neither has one that is not there.
+        await ReadAsync(await Client.GetAsync($"/api/data-sources/{database}/files"), HttpStatusCode.NotFound);
+        await ReadAsync(await Client.GetAsync($"/api/data-sources/{database}/loads"), HttpStatusCode.NotFound);
+        await ReadAsync(await Client.PostAsJsonAsync($"/api/data-sources/{database}/loads", new { }), HttpStatusCode.NotFound);
         await ReadAsync(await Client.GetAsync($"/api/data-sources/{Unique("missing")}/files"), HttpStatusCode.NotFound);
-        await AssertProblemAsync(
-            await Client.GetAsync($"/api/data-sources/{source}/files/missing.csv/preview"), HttpStatusCode.NotFound, "has no file named missing.csv");
-        await AssertProblemAsync(
-            await Client.GetAsync($"/api/data-sources/{source}/files/missing.csv/preview?delimiter=ab"),
-            HttpStatusCode.BadRequest,
-            "The delimiter is one character");
-        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/orders/files"), HttpStatusCode.NotFound);
-        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}/datasets/orders/loads"), HttpStatusCode.NotFound);
-        await ReadAsync(
-            await Client.PostAsJsonAsync($"/api/data-sources/{source}/datasets/orders/loads", new { }), HttpStatusCode.NotFound);
 
-        // A source is a directory of a connection to one, and of nothing else.
+        // A directory is looked into under a connection that is there, and no further than its own.
+        await ReadAsync(await Client.GetAsync($"/api/directory-connections/{Unique("missing")}/contents"), HttpStatusCode.NotFound);
         await AssertProblemAsync(
-            await Client.PostAsJsonAsync(
-                "/api/data-sources", new { id = Unique("exports"), connectionId = connection, directory = "../elsewhere" }),
+            await Client.GetAsync($"/api/directory-connections/{connection}/contents?directory=../elsewhere"),
             HttpStatusCode.BadRequest,
             "cannot be the directory of a data source");
         await AssertProblemAsync(
-            await Client.PostAsJsonAsync("/api/data-sources", new { id = Unique("exports"), directory = "exports" }),
+            await Client.GetAsync($"/api/directory-connections/{connection}/contents?directory=nowhere"),
+            HttpStatusCode.Conflict,
+            "is not there, as the host sees it");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/directory-connections/{connection}/files/missing.csv/preview?directory=exports"),
+            HttpStatusCode.NotFound,
+            $"Directory exports of connection '{connection}' has no file named missing.csv.");
+        await AssertProblemAsync(
+            await Client.GetAsync($"/api/directory-connections/{connection}/files/missing.csv/preview?delimiter=ab"),
             HttpStatusCode.BadRequest,
-            "no connection whose directory it is under");
-        await AssertProblemAsync(
-            await Client.PostAsJsonAsync(
-                "/api/data-sources", new { id = Unique("exports"), connectionId = Unique("missing"), directory = "exports" }),
-            HttpStatusCode.Conflict,
-            "does not exist");
-        await AssertProblemAsync(
-            await Client.PostAsJsonAsync(
-                "/api/data-sources", new { id = Unique("exports"), connectionId = connection, directory = "exports" }),
-            HttpStatusCode.Conflict,
-            "is already registered as data source");
+            "The delimiter is one character");
 
-        // A dataset of files says what is wrong with it before anything is made.
+        // A source of files is made whole, under a connection to a directory, and of nothing else.
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", new { id = source, connectionId = connection, directory = "exports" }),
+            HttpStatusCode.BadRequest,
+            "'files' says which files of the directory it reads and how. It is missing.");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", new { id = source, files = new { pattern = "*.csv" } }),
+            HttpStatusCode.BadRequest,
+            "is given 'files' and no directory");
         await AssertProblemAsync(
             await Client.PostAsJsonAsync(
-                $"/api/data-sources/{source}/file-datasets",
-                new { id = "orders", pattern = "orders.csv", columns = new[] { new { name = "_loaded_at", dataKind = "String", header = "When" } } }),
+                "/api/data-sources", new { id = source, directory = "exports", files = new { pattern = "*.csv", columns = Array.Empty<object>() } }),
+            HttpStatusCode.BadRequest);
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync(
+                "/api/data-sources",
+                new
+                {
+                    id = source, connectionId = connection, directory = "../elsewhere",
+                    files = new { pattern = "orders.csv", columns = new[] { new { name = "code", dataKind = "String", header = "Code" } } },
+                }),
+            HttpStatusCode.BadRequest,
+            "cannot be the directory of a data source");
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync("/api/data-sources", Orders(source, Unique("missing"))), HttpStatusCode.Conflict, "does not exist");
+
+        // What is wrong with how the files are read is said before anything is made.
+        await AssertProblemAsync(
+            await Client.PostAsJsonAsync(
+                "/api/data-sources",
+                new
+                {
+                    id = source, connectionId = connection, directory = "exports",
+                    files = new { pattern = "orders.csv", columns = new[] { new { name = "_loaded_at", dataKind = "String", header = "When" } } },
+                }),
             HttpStatusCode.BadRequest,
             "of its own");
+        await ReadAsync(await Client.GetAsync($"/api/data-sources/{source}"), HttpStatusCode.NotFound);
     }
 }

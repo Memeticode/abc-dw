@@ -145,6 +145,9 @@ public sealed class QueryColumn
 
     /// <summary>The measure that is divided and the one it is divided by, when the column is a division.</summary>
     public IReadOnlyList<QueryMeasureDescription>? Divide { get; init; }
+
+    /// <summary>The subset, when the column is how many of the members of the row a subset holds.</summary>
+    public QuerySubsetDescription? Subset { get; init; }
 }
 
 /// <summary>Where a segment of a column comes from.</summary>
@@ -152,6 +155,12 @@ public sealed class QueryColumn
 /// <param name="DeclaredBy">The population that declares it: the one the node asks.</param>
 /// <param name="IsWorkedOut">Whether it has an expression that works it out. One with none has nothing to be read from.</param>
 public sealed record QuerySegmentDescription(string Segment, PopulationRef DeclaredBy, bool IsWorkedOut);
+
+/// <summary>How many of the members of a row a subset of the population holds.</summary>
+/// <param name="Subset">The ID of the subset.</param>
+/// <param name="DeclaredBy">The population that declares the subset.</param>
+/// <param name="Members">The members it is counted among: those of the row.</param>
+public sealed record QuerySubsetDescription(string Subset, PopulationRef DeclaredBy, QueryMembers Members);
 
 /// <summary>An attribute as a column reads it: which one, where it is declared, and over which members.</summary>
 public sealed class QueryMeasureDescription
@@ -185,8 +194,8 @@ public sealed class QueryMeasureDescription
 /// it is worked out.
 /// </summary>
 /// <remarks>
-/// The members are the entities the field leads to: those that lead back to the member, and
-/// that meet the filter of the field when it has one. Nothing else narrows them: not the
+/// The members are the entities the field leads to: all that lead back to the member, or
+/// those of them the expression of the field takes. Nothing else narrows them: not the
 /// filter of the node, and not what narrows the query from outside, all of which say which
 /// members the node has rows for.
 /// </remarks>
@@ -219,8 +228,8 @@ public sealed class QueryMembers
 
     /// <summary>
     /// The row they start from, when they are the entities a row of another population leads to:
-    /// those the field leads to, by its filter when it has one. Null when they start from
-    /// every entity of the population that the person asking may see.
+    /// those the field leads to. Null when they start from every entity of the population that
+    /// the person asking may see.
     /// </summary>
     public QueryStart? Start { get; init; }
 

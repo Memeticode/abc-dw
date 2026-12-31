@@ -5408,6 +5408,34 @@ a.list-pane-heading.active .tree-toggle {
   grid-template-columns: 170px minmax(0, 1fr);
 }
 
+/* What stands before a dot is chosen in a row of its own, and what can follow it is listed under headings. */
+.expression-help .receiver {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 2px;
+}
+
+.expression-help .receiver label {
+  font-weight: 600;
+}
+
+.expression-help .receiver select {
+  width: auto;
+  max-width: 100%;
+}
+
+.expression-help h4 {
+  margin: 12px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.expression-help section > .muted {
+  margin: 6px 0 0;
+}
+
 /* A column of a mapping's form takes what room the narrower ones leave it. */
 .field-drafts th.for-column {
   width: 38%;
@@ -5991,6 +6019,23 @@ a.list-pane-heading.active .tree-toggle {
   margin: 0;
   padding: 8px 14px 2px;
   font-size: 15px;
+}
+
+/* What is done to a group as a whole stands at the end of its heading. */
+.tree-group h2.with-action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tree-group h2.with-action .list-pane-heading {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.tree-group .tree-add {
+  opacity: 1;
 }
 
 .tree-group + .tree-group h2,

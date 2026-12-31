@@ -1,4 +1,4 @@
-import { pluralLabelOf, singularLabelOf, type Population, type SemanticLayer } from '../../api/semantic'
+import { pluralLabelOf, singularLabelOf, type EntityPopulationField, type Population, type SemanticLayer } from '../../api/semantic'
 import { entityFieldsOf, saidFieldsOf } from './fieldOrder'
 import { layOutLayers, type GraphLayout } from '../../components/layeredLayout'
 import { kindHeldWord, kindWord, populationPath } from './words'
@@ -6,7 +6,8 @@ import { kindHeldWord, kindWord, populationPath } from './words'
 // The semantic layer as a drawing: a box for each population, headed by what all its entities
 // are called together, with the fields of each entity when the box is open and then what is
 // said of all of them together, and a line for each relation field to the population it leads
-// to. This works out what is in each box, where each box goes, and how each line runs.
+// to, which names the fields that lead back, those a formula works out among them. This works
+// out what is in each box, where each box goes, and how each line runs.
 
 /**
  * What heads the part of a population that is about all its entities: `All Sales Orders`, the
@@ -17,6 +18,21 @@ function allOfThem(population: Population): string {
   const name = population.pluralName
   if (name === undefined) return 'All of them'
   return /^all\s/i.test(name) ? name : `All ${name}`
+}
+
+/**
+ * The relation field that the entities a field leads to lead back by. A field that is the
+ * other side of a relation field names it. One that a formula works out takes all or some of
+ * what another field of its entity leads to, which its formula starts with, so it leads back
+ * by what that one leads back by, however many such fields stand between. Nothing for a
+ * formula that starts with no such field, or that comes round to itself.
+ */
+function ledBackBy(field: EntityPopulationField, among: EntityPopulationField[], passed: string[] = []): string | undefined {
+  if (field.relation !== undefined) return field.relation
+  // A formula starts with the ID of the field it takes entities of. No dot and no bracket is part of an ID.
+  const start = field.expression?.split(/[.(]/)[0].trim()
+  const from = among.find((each) => each.id === start)
+  return from === undefined || passed.includes(field.id) ? undefined : ledBackBy(from, among, [...passed, field.id])
 }
 
 /** How wide a letter of a name is, in the monospaced type the names are in. */
@@ -135,7 +151,7 @@ function contentOf(population: Population, layer: SemanticLayer, isOpen: boolean
         : field(
             each.id,
             `⇉ ${manyLabel(each.target)}`,
-            `${each.id} leads to many: ${manyLabel(each.target)}${each.filter === undefined ? '' : `, where ${each.filter}`}`,
+            `${each.id} leads to many: ${manyLabel(each.target)}${each.expression === undefined ? '' : `, worked out as ${each.expression}`}`,
           ),
   )
 
@@ -157,12 +173,14 @@ function contentOf(population: Population, layer: SemanticLayer, isOpen: boolean
           `${each.id}: what they are told apart by`,
           each.expression,
         )
-      : ofAll(
-          each.id,
-          kindHeldWord(each.kind, each.forms),
-          `${each.id}: said of them together`,
-          each.expression,
-        ),
+      : each.type === 'subset'
+        ? ofAll(each.id, 'Some', `${each.id}: some of them`, each.expression)
+        : ofAll(
+            each.id,
+            kindHeldWord(each.kind, each.forms),
+            `${each.id}: said of them together`,
+            each.expression,
+          ),
   )
   const caption: GraphRow = {
     key: 'caption:all',
@@ -294,12 +312,11 @@ export function drawSemanticLayer(layer: SemanticLayer, open: ReadonlySet<string
   )
 
   // What is written on each line: the ID of the field, and in brackets the fields of the population
-  // led to that lead back to the many, which are the other side of the same relation. Such a field
-  // names the many by their plural ID.
+  // led to that lead back to the many, which are the other side of the same relation, and after them
+  // those a formula works out from one of those. Such a field names the many by their plural ID.
   const labelled = leads.map((lead) => {
-    const back = (layer.populations.find((population) => population.pluralId === lead.to)?.entityPopulationFields ?? []).filter(
-      (field) => field.relation === lead.field.id && field.target === lead.from,
-    )
+    const many = layer.populations.find((population) => population.pluralId === lead.to)?.entityPopulationFields ?? []
+    const back = many.filter((field) => field.target === lead.from && ledBackBy(field, many) === lead.field.id)
     return {
       ...lead,
       back,
@@ -337,7 +354,11 @@ export function drawSemanticLayer(layer: SemanticLayer, open: ReadonlySet<string
       says:
         `${from.one}.${lead.field.id} leads to one of ${to.one}` +
         lead.back
-          .map((field) => `, and ${to.one}.${field.id} leads back to ${field.filter === undefined ? 'the many' : `those of the many where ${field.filter}`}`)
+          .map((field) =>
+            field.expression !== undefined
+              ? `, and ${to.one}.${field.id} leads to those of the many that ${field.expression} gives`
+              : `, and ${to.one}.${field.id} leads back to the many`,
+          )
           .join(''),
       ...courseOf(from, row < 0 ? null : row, to),
     }

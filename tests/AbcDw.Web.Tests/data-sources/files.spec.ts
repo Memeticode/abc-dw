@@ -5,9 +5,9 @@ import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from '../support/app.ts'
 import { runDir } from '../support/environment.ts'
 
-// Directories and files: a connection to a directory is made under Connections, a directory
-// under it is made a source from the tree, its files are registered as a dataset with the
-// columns that are chosen for it, and the dataset is loaded and read on its own page.
+// Files: a connection to a directory is made under Connections, and a source of files is made in
+// one go from the tree, with which files of a directory it reads and the columns that are
+// chosen for it. The source is one feed with one table, so it is loaded and read on its own page.
 
 /**
  * Where these tests keep their files. Each test makes a directory of its own under it. It is
@@ -34,22 +34,25 @@ async function created(request: APIRequestContext, address: string, data: unknow
   expect(answer.status(), await answer.text()).toBe(201)
 }
 
-/** A connection `finance_share`, a source `exports` that is its directory of that name, and the dataset `orders` of its orders files. */
-async function registerOrders(request: APIRequestContext, share: string) {
+/** A connection `finance_share`, and a source `orders` of the orders files in its directory `exports`. */
+async function createOrders(request: APIRequestContext, share: string) {
   await created(request, '/api/directory-connections', { id: 'finance_share', path: share })
-  await created(request, '/api/data-sources', { id: 'exports', connectionId: 'finance_share', directory: 'exports' })
-  await created(request, '/api/data-sources/exports/file-datasets', {
+  await created(request, '/api/data-sources', {
     id: 'orders',
-    pattern: 'orders_*.csv',
-    columns: [
-      { name: 'order_id', dataKind: 'Int64', isNullable: false, header: 'Order ID' },
-      { name: 'customer', dataKind: 'String', header: 'Customer' },
-      { name: 'amount', dataKind: 'Decimal', header: 'Amount' },
-    ],
+    connectionId: 'finance_share',
+    directory: 'exports',
+    files: {
+      pattern: 'orders_*.csv',
+      columns: [
+        { name: 'order_id', dataKind: 'Int64', isNullable: false, header: 'Order ID' },
+        { name: 'customer', dataKind: 'String', header: 'Customer' },
+        { name: 'amount', dataKind: 'Decimal', header: 'Amount' },
+      ],
+    },
   })
 }
 
-test('a directory is connected to, made a source, and its files are registered, loaded, and read', async ({ page }) => {
+test('a directory is connected to, and a source of its files is made in one go, loaded, and read', async ({ page }) => {
   test.slow()
   const { share, exports } = createShare()
   writeFileSync(path.join(exports, 'orders_01.csv'), `${header}1,acme,10.5,2026-01-02\n2,globex,20,2026-01-03\n`)
@@ -57,7 +60,7 @@ test('a directory is connected to, made a source, and its files are registered, 
 
   // A connection to a directory is made under Connections, and making it is what lets the directory be read.
   await page.goto('/data-sources')
-  await expect(tree(page).getByRole('heading')).toHaveText(['Connections', 'Databases', 'Directories'])
+  await expect(tree(page).getByRole('heading')).toHaveText(['Connections', 'Databases', 'Files'])
   const directories = page.locator('.connections-part').filter({ has: page.getByRole('heading', { name: 'Directories' }) })
   await expect(directories.getByText("The host's own folders are never read")).toBeVisible()
   await expect(directories.getByText('This deployment limits connections')).toBeHidden()
@@ -87,58 +90,51 @@ test('a directory is connected to, made a source, and its files are registered, 
   await expect(row.getByText('Readable')).toBeVisible()
   await expect(row.getByText('1 directory, 0 files')).toBeVisible()
 
-  // The tree has it under Directories, with the directories in it that are no source yet, in grey.
-  await tree(page).getByRole('button', { name: 'Show the sources and directories of finance_share' }).click()
-  await expect(tree(page).getByRole('button', { name: /^exports/ })).toHaveAttribute(
-    'title',
-    'exports, a directory that is not a source yet',
-  )
-  await tree(page).getByRole('button', { name: 'Add the directory exports as a source' }).click()
-  const creating = page.getByRole('dialog', { name: 'New source' })
-  await expect(creating.getByLabel('Reads from')).toHaveValue('directory:finance_share')
-  await expect(creating.getByLabel('Directory')).toHaveValue('exports')
-  await creating.getByLabel('ID', { exact: true }).fill('exports')
-  await creating.getByRole('button', { name: 'Create source' }).click()
-  await expect(page.getByRole('heading', { level: 2, name: 'exports' })).toBeVisible()
-  await expect(page.locator('.detail-title').getByText('Readable')).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Views of the source' }).getByRole('link')).toHaveText([
-    'Datasets',
-    'Dependencies',
-    'History',
-  ])
+  // The tree has no source of files yet, and the control beside Files makes one. It starts in the
+  // connection's own directory, which holds no file, and goes on into the directory that does.
+  await expect(tree(page).getByText('No source of files yet.')).toBeVisible()
+  await tree(page).getByRole('button', { name: 'New source of files' }).click()
+  const making = page.getByRole('dialog', { name: 'New source of files' })
+  await expect(making.getByLabel('Connection')).toHaveValue('finance_share')
+  await expect(making.getByText('This directory holds no file. Choose a directory in it to look there.')).toBeVisible()
+  await making.getByLabel('Directory', { exact: true }).selectOption('exports')
 
-  // Its files are listed, and one of them opens the form with the pattern that takes those like it.
-  const files = page.getByRole('table', { name: 'Files in the directory' })
-  await expect(files.getByRole('row')).toHaveCount(3)
-  await files.getByRole('button', { name: 'Register orders_01.csv' }).click()
-  const registering = page.getByRole('dialog', { name: 'Register files of exports' })
-  await expect(registering.getByLabel('Files of the dataset')).toHaveValue('orders_*.csv')
-  await expect(registering.getByText('It takes 2 files now: orders_01.csv, orders_02.csv.')).toBeVisible()
-  await expect(registering.getByLabel('Dataset ID')).toHaveValue('orders')
+  // The files that differ only in their digits are proposed as one feed, under an ID made of their name.
+  await expect(making.getByLabel('File to look at')).toHaveValue('orders_01.csv')
+  await expect(making.getByLabel('Files of the source')).toHaveValue('orders_*.csv')
+  await expect(making.getByText('It takes 2 files now: orders_01.csv, orders_02.csv.')).toBeVisible()
+  await expect(making.getByLabel('Source ID')).toHaveValue('orders')
+  await expect(making.getByText('source_orders.orders')).toBeVisible()
 
   // The file is shown as it is read: its columns, a name and a kind proposed for each, and its first values.
-  const columns = registering.getByRole('table', { name: 'Columns of orders_01.csv' })
+  const columns = making.getByRole('table', { name: 'Columns of orders_01.csv' })
   await expect(columns.getByRole('row')).toHaveCount(5)
-  await expect(columns.getByLabel('Name of Order ID in the dataset')).toHaveValue('order_id')
+  await expect(columns.getByLabel('Name of Order ID in the source')).toHaveValue('order_id')
   await expect(columns.getByLabel('Kind of value of Order ID')).toHaveValue('Int64')
   await expect(columns.getByLabel('Kind of value of Amount')).toHaveValue('Decimal')
   await expect(columns.getByLabel('Kind of value of Ordered On')).toHaveValue('Date')
   await expect(columns.getByRole('row').filter({ hasText: 'Customer' })).toContainText('acme · globex')
 
-  // A column is left out, another given another name, and the dataset is registered once that is confirmed.
-  await columns.getByLabel('Ordered On is a column of the dataset').uncheck()
-  await columns.getByLabel('Name of Customer in the dataset').fill('customer_name')
+  // A column is left out, another given another name, and the source is made once that is confirmed.
+  await columns.getByLabel('Ordered On is a column of the source').uncheck()
+  await columns.getByLabel('Name of Customer in the source').fill('customer_name')
   await columns.getByLabel('Order ID allows null').uncheck()
-  await registering.getByRole('button', { name: 'Review' }).click()
-  const register = page.getByRole('dialog', { name: 'Register dataset orders' })
-  await expect(register.getByText(/Create table ingest_exports\.orders with columns/)).toBeVisible()
-  await register.getByRole('button', { name: 'Register dataset' }).click()
-  await expect(register).toBeHidden()
+  await making.getByLabel('Description').fill('What finance exports each night.')
+  await making.getByRole('button', { name: 'Review' }).click()
+  const make = page.getByRole('dialog', { name: 'Make source orders' })
+  await expect(make.getByText(/Create table ingest_orders\.orders with columns/)).toBeVisible()
+  await make.getByRole('button', { name: 'Make source' }).click()
+  await expect(make).toBeHidden()
+  await expect(making).toBeHidden()
 
-  // Its page says that nothing has been copied yet, and what its columns are.
-  await expect(page).toHaveURL(/\/data-sources\/sources\/exports\/datasets\/orders$/)
+  // The source and its table are one page, which says what it reads, that nothing has been copied yet, and its columns.
+  await expect(page).toHaveURL(/\/data-sources\/sources\/orders$/)
   await expect(page.getByRole('heading', { level: 2, name: 'orders' })).toBeVisible()
+  await expect(page.locator('.detail-title').getByText('Readable')).toBeVisible()
+  await expect(page.locator('.detail-header')).toContainText('read as source_orders.orders')
+  await expect(page.locator('.detail-header')).toContainText('rows are copied from the files orders_*.csv of exports')
   await expect(page.locator('.freshness')).toHaveText('Not loaded yet')
+  await expect(page.getByText('What finance exports each night.')).toBeVisible()
   await expect(page.getByText('Added by AbcDw: the name of the file the row was copied from.')).toBeVisible()
   await expect(page.getByRole('table', { name: 'Where each column is found in a file' }).getByRole('row')).toHaveText([
     /Column/,
@@ -147,9 +143,16 @@ test('a directory is connected to, made a source, and its files are registered, 
     /amount\s*Amount/,
   ])
 
+  // Under Files in the tree it is one row, with nothing under it.
+  await expect(tree(page).getByRole('link', { name: 'orders', exact: true })).toHaveAttribute(
+    'title',
+    'What finance exports each night.\n\nReads files of exports of connection finance_share',
+  )
+  await expect(tree(page).getByText('No source of files yet.')).toBeHidden()
+
   // Load… copies the files, and says what it did.
   await page.getByRole('button', { name: 'Load…' }).click()
-  const loading = page.getByRole('dialog', { name: 'Load dataset orders' })
+  const loading = page.getByRole('dialog', { name: 'Load orders' })
   await expect(loading.getByText('The next incremental load copies 2 new files.')).toBeVisible()
   await loading.getByLabel('Why').fill('First load')
   await loading.getByRole('button', { name: 'Load', exact: true }).click()
@@ -158,72 +161,116 @@ test('a directory is connected to, made a source, and its files are registered, 
   await expect(page.locator('.freshness')).toContainText('Copied')
   await expect(page.locator('.freshness')).toContainText('2 files · 3 rows')
 
-  // Files has each file with what it is to the dataset, and the loads under them.
-  const views = page.getByRole('navigation', { name: 'Views of the dataset' })
+  // Files has each file with what it is to the source, and the loads under them.
+  const views = page.getByRole('navigation', { name: 'Views of the source' })
   await expect(views.getByRole('link')).toHaveText(['Definition', 'Rows', 'Files', 'Dependencies', 'History'])
   await views.getByRole('link', { name: 'Files' }).click()
-  const listed = page.getByRole('table', { name: 'Files of the dataset' })
+  const listed = page.getByRole('table', { name: 'Files of the source' })
   await expect(listed.getByRole('row').filter({ hasText: 'orders_01.csv' })).toContainText('Loaded')
   await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('Loaded')
   await expect(page.getByText('An incremental load would copy nothing')).toBeVisible()
-  const loads = page.getByRole('table', { name: 'Loads of the dataset' })
+  const loads = page.getByRole('table', { name: 'Loads of the source' })
   await expect(loads.getByRole('row').nth(1)).toContainText('Copied 2 files, which added 3 rows.')
   await expect(loads.getByRole('row').nth(1)).toContainText('Why: First load')
 
-  // And its rows are read as those of any dataset are, each with the file it came from.
+  // Its rows are read as those of any dataset are, each with the file it came from.
   await views.getByRole('link', { name: 'Rows' }).click()
   await expect(page.getByRole('cell', { name: 'initech' })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'orders_02.csv' })).toBeVisible()
-  await expect(tree(page).getByRole('link', { name: 'orders', exact: true })).toBeVisible()
+
+  // The address of its table as a dataset leads to the same page, with the same view.
+  await page.goto('/data-sources/sources/orders/datasets/orders?tab=files')
+  await expect(page).toHaveURL(/\/data-sources\/sources\/orders\?tab=files$/)
+  await expect(page.getByRole('table', { name: 'Files of the source' })).toBeVisible()
+
+  // The connection's page lists the sources that read its files.
+  await page.goto('/data-sources/directories/finance_share')
+  await expect(page.getByRole('heading', { level: 3, name: 'Sources that read its files' })).toBeVisible()
+  await expect(page.locator('.database-list').getByRole('link', { name: 'orders' })).toBeVisible()
 })
 
-test('a file that has changed is said to have, and a load that fails says which file and line and copies nothing', async ({
+test('a changed file is said to have changed, a failed load copies nothing, and another kind of file is a source of its own', async ({
   page,
   request,
 }) => {
+  test.slow()
   const { share, exports } = createShare()
   writeFileSync(path.join(exports, 'orders_01.csv'), `${header}1,acme,10.5,2026-01-02\n`)
   writeFileSync(path.join(exports, 'returns_01.csv'), 'a,b\n1,2\n')
   writeFileSync(path.join(exports, 'returns_02.csv'), 'a,b\n3,4\n')
-  await registerOrders(request, share)
-  const loaded = await request.post('/api/data-sources/exports/datasets/orders/loads', { data: {} })
+  writeFileSync(path.join(exports, 'stock_2026-12-28.csv'), 'a,b\n5,6\n')
+  writeFileSync(path.join(exports, 'stock_2026-12-29.csv'), 'a,b\n7,8\n')
+  await createOrders(request, share)
+  const loaded = await request.post('/api/data-sources/orders/loads', { data: {} })
   expect(loaded.status(), await loaded.text()).toBe(200)
 
   // The file is written again with a row that cannot be read, and another arrives.
   writeFileSync(path.join(exports, 'orders_01.csv'), `${header}1,acme,ten and a half,2026-01-02\n`)
   writeFileSync(path.join(exports, 'orders_02.csv'), `${header}2,globex,20,2026-01-03\n`)
 
-  await page.goto('/data-sources/sources/exports/datasets/orders?tab=files')
-  const listed = page.getByRole('table', { name: 'Files of the dataset' })
+  await page.goto('/data-sources/sources/orders?tab=files')
+  const listed = page.getByRole('table', { name: 'Files of the source' })
   await expect(listed.getByRole('row').filter({ hasText: 'orders_01.csv' })).toContainText('Changed')
   await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('New')
   await expect(page.getByText('The next incremental load copies 1 new file and 1 changed file.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Load…' }).click()
-  const loading = page.getByRole('dialog', { name: 'Load dataset orders' })
+  const loading = page.getByRole('dialog', { name: 'Load orders' })
   await loading.getByRole('button', { name: 'Load', exact: true }).click()
   await expect(loading.getByText('Load 2 failed, and copied nothing.')).toBeVisible()
   await expect(loading.getByText(/Line 2 of file orders_01\.csv was refused\. Column 'Amount':/)).toBeVisible()
   await loading.getByRole('button', { name: 'Done' }).click()
 
-  // Nothing was copied: the files are as they were to the dataset, and the load is in the list as one that failed.
+  // Nothing was copied: the files are as they were to the source, and the load is in the list as one that failed.
   await expect(page.locator('.freshness')).toContainText('The latest load failed')
   await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('New')
-  const loads = page.getByRole('table', { name: 'Loads of the dataset' })
+  const loads = page.getByRole('table', { name: 'Loads of the source' })
   await expect(loads.getByRole('row').nth(1)).toContainText('Failed')
   await expect(loads.getByRole('row').nth(1)).toContainText('Line 2 of file orders_01.csv was refused.')
-  await page.getByRole('navigation', { name: 'Views of the dataset' }).getByRole('link', { name: 'Rows' }).click()
+  await page.getByRole('navigation', { name: 'Views of the source' }).getByRole('link', { name: 'Rows' }).click()
   await expect(page.getByRole('cell', { name: 'acme' })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'globex' })).toHaveCount(0)
 
-  // The tree shows the files no dataset takes under the source, those that differ only in their digits as one line.
-  await tree(page).getByRole('button', { name: 'Show the files of exports that are not registered' }).click()
-  const returns = tree(page).getByRole('button', { name: /^returns_\*\.csv/ })
-  await expect(returns).toContainText('2 files')
-  await returns.click()
-  const registering = page.getByRole('dialog', { name: 'Register files of exports' })
-  await expect(registering.getByLabel('Files of the dataset')).toHaveValue('returns_*.csv')
-  await expect(registering.getByLabel('Dataset ID')).toHaveValue('returns')
+  // The other files of the directory are another kind, and are offered as a source of their own. A file is
+  // read by one source, so a pattern that takes the orders too is not let through.
+  await tree(page).getByRole('button', { name: 'New source of files' }).click()
+  const making = page.getByRole('dialog', { name: 'New source of files' })
+  await making.getByLabel('Directory', { exact: true }).selectOption('exports')
+  await expect(making.getByLabel('File to look at')).toHaveValue('returns_01.csv')
+  await expect(making.getByLabel('File to look at').getByRole('option')).toHaveText([
+    'returns_01.csv',
+    'returns_02.csv',
+    'stock_2026-12-28.csv',
+    'stock_2026-12-29.csv',
+  ])
+  await expect(making.getByLabel('Files of the source')).toHaveValue('returns_*.csv')
+  await expect(making.getByLabel('Source ID')).toHaveValue('returns')
+
+  // A date in the name of a file is one thing that changes from file to file, so it is one star in the pattern.
+  await making.getByLabel('File to look at').selectOption('stock_2026-12-29.csv')
+  await expect(making.getByLabel('Files of the source')).toHaveValue('stock_*.csv')
+  await expect(making.getByLabel('Source ID')).toHaveValue('stock')
+  await making.getByLabel('File to look at').selectOption('returns_01.csv')
+  await making.getByLabel('Files of the source').fill('*.csv')
+  await expect(making.getByRole('alert')).toContainText('orders_01.csv is read by source orders already.')
+  await expect(making.getByRole('button', { name: 'Review' })).toBeDisabled()
+  await making.getByLabel('Files of the source').fill('returns_*.csv')
+  await making.getByRole('button', { name: 'Review' }).click()
+  const make = page.getByRole('dialog', { name: 'Make source returns' })
+  await make.getByRole('button', { name: 'Make source' }).click()
+  await expect(page).toHaveURL(/\/data-sources\/sources\/returns$/)
+  await expect(tree(page).getByRole('link', { name: 'orders', exact: true })).toBeVisible()
+  await expect(tree(page).getByRole('link', { name: 'returns', exact: true })).toBeVisible()
+
+  // A source is deleted whole, with its table, and its files stay where they are.
+  await page.getByRole('button', { name: 'Delete source' }).click()
+  const deleting = page.getByRole('dialog', { name: 'Delete source returns' })
+  await expect(deleting.getByText(/Drop table ingest_returns\.returns/)).toBeVisible()
+  await deleting.getByRole('button', { name: 'Delete source' }).click()
+  await expect(deleting).toBeHidden()
+  await expect(page).not.toHaveURL(/\/sources\/returns/)
+  await expect(tree(page).getByRole('link', { name: 'returns', exact: true })).toHaveCount(0)
+  await expect(tree(page).getByRole('link', { name: 'orders', exact: true })).toBeVisible()
 })
 
 test.describe('where the host limits which directories can be connected to', () => {

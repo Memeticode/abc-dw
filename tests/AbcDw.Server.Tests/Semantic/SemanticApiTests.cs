@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Npgsql;
 using Xunit;
 
 namespace AbcDw.Server.Tests;
@@ -51,18 +52,19 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         entityRelationFields = new object[] { new { id = "customer", target = "customer" } },
         keyFields = new[] { "order-number" },
         populationSegmentFields = new object[] { new { id = "status", kind = "text", expression = new { piece = "field", path = new[] { "status" } } } },
-        populationAttributeFields = new object[] { new { id = "count", kind = "integer" }, new { id = "total-amount", kind = "number", expression = "sum(amount)" } },
+        populationAttributeFields = new object[] { new { id = "count", kind = "integer" }, new { id = "total-amount", kind = "number", expression = "members().sum(amount)" } },
     };
 
-    /// <summary>The customers, each with its orders, and with those of them a filter lets in when one is given.</summary>
-    private static object CustomersWithOrders(string? openFilter = null) => new
+    /// <summary>The customers, each with its orders, and with those of them an expression takes when one is given.</summary>
+    /// <param name="openOrders">The expression of the field that leads to the open orders, or null for no such field.</param>
+    private static object CustomersWithOrders(string? openOrders = null) => new
     {
         singularId = "customer",
         pluralId = "customers",
         entityAttributeFields = new object[] { new { id = "customer-number", kind = "integer" } },
-        entityPopulationFields = openFilter is null
+        entityPopulationFields = openOrders is null
             ? new object[] { new { id = "orders", target = "sales-orders", relation = "customer" } }
-            : [new { id = "orders", target = "sales-orders", relation = "customer" }, new { id = "open-orders", target = "sales-orders", relation = "customer", filter = openFilter }],
+            : [new { id = "orders", target = "sales-orders", relation = "customer" }, new { id = "open-orders", target = "sales-orders", expression = openOrders }],
         keyFields = new[] { "customer-number" },
     };
 
@@ -122,6 +124,14 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
 
         var functions = (await ReadAsync(await own.Client.GetAsync(Path + "/functions"), HttpStatusCode.OK)).AsArray();
         Assert.Contains(functions, function => function!["id"]!.GetValue<string>() == "sum" && function["isOfMany"]!.GetValue<bool>());
+
+        // What an expression can do with many entities is listed too, each with how it is written after the dot.
+        var operations = (await ReadAsync(await own.Client.GetAsync(Path + "/operations"), HttpStatusCode.OK)).AsArray();
+        Assert.Equal(
+            ["where(condition)", "count()", "sum(number)", "average(number)", "minimum(value)", "maximum(value)"],
+            operations.Select(operation => operation!["written"]!.GetValue<string>()));
+        Assert.Equal(["where", "count", "sum", "average", "minimum", "maximum"], operations.Select(operation => operation!["id"]!.GetValue<string>()));
+        Assert.All(operations, operation => Assert.False(string.IsNullOrWhiteSpace(operation!["does"]!.GetValue<string>())));
     }
 
     [Fact]
@@ -261,26 +271,28 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         await ReadAsync(await PutAsync(own, "/populations/customers", Customers), HttpStatusCode.OK);
         await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrdersWithAll), HttpStatusCode.OK);
 
-        // The open orders of a customer are its orders whose status is open: the filter of a field, typed as a line.
-        var saved = await ReadAsync(await PutAsync(own, "/populations/customers", CustomersWithOrders("equals(status, \"open\")")), HttpStatusCode.OK);
+        // The open orders of a customer are those of its orders whose status is open: the expression of a field, typed as a line.
+        const string open = "orders.where(equals(status, \"open\"))";
+        var saved = await ReadAsync(await PutAsync(own, "/populations/customers", CustomersWithOrders(open)), HttpStatusCode.OK);
 
         // What is saved, and given when nothing else is asked, is the tree.
-        Assert.Equal("function", saved["definition"]!["entityPopulationFields"]![1]!["filter"]!["piece"]!.GetValue<string>());
+        Assert.Equal("operation", saved["definition"]!["entityPopulationFields"]![1]!["expression"]!["piece"]!.GetValue<string>());
         var asTree = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["populations"]!;
-        Assert.Equal("equals", asTree[0]!["entityPopulationFields"]![1]!["filter"]!["function"]!.GetValue<string>());
-        Assert.Null(asTree[0]!["entityPopulationFields"]![0]!["filter"]);
-        Assert.Equal("sum", asTree[1]!["populationAttributeFields"]![1]!["expression"]!["function"]!.GetValue<string>());
+        Assert.Equal("where", asTree[0]!["entityPopulationFields"]![1]!["expression"]!["operation"]!.GetValue<string>());
+        Assert.Null(asTree[0]!["entityPopulationFields"]![0]!["expression"]);
+        Assert.Equal("sum", asTree[1]!["populationAttributeFields"]![1]!["expression"]!["operation"]!.GetValue<string>());
+        Assert.Equal("members", asTree[1]!["populationAttributeFields"]![1]!["expression"]!["receiver"]!["piece"]!.GetValue<string>());
 
         var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["populations"]!;
-        Assert.Equal("equals(status, \"open\")", asText[0]!["entityPopulationFields"]![1]!["filter"]!.GetValue<string>());
-        Assert.Equal("sum(amount)", asText[1]!["populationAttributeFields"]![1]!["expression"]!.GetValue<string>());
+        Assert.Equal(open, asText[0]!["entityPopulationFields"]![1]!["expression"]!.GetValue<string>());
+        Assert.Equal("members().sum(amount)", asText[1]!["populationAttributeFields"]![1]!["expression"]!.GetValue<string>());
 
         // Its history gives each revision the same two ways.
         var historyPath = Path + "/populations/customers/history";
         var revision = (await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK))[0]!;
-        Assert.Equal("function", revision["definition"]!["entityPopulationFields"]![1]!["filter"]!["piece"]!.GetValue<string>());
+        Assert.Equal("operation", revision["definition"]!["entityPopulationFields"]![1]!["expression"]!["piece"]!.GetValue<string>());
         var revisionAsText = (await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=text"), HttpStatusCode.OK))[0]!;
-        Assert.Equal("equals(status, \"open\")", revisionAsText["definition"]!["entityPopulationFields"]![1]!["filter"]!.GetValue<string>());
+        Assert.Equal(open, revisionAsText["definition"]!["entityPopulationFields"]![1]!["expression"]!.GetValue<string>());
         Assert.Equal(revision["revision"]!.GetValue<int>(), revisionAsText["revision"]!.GetValue<int>());
         await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=words"), HttpStatusCode.BadRequest);
 
@@ -288,13 +300,263 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(
             "'status = open' is not an expression. The expression ends before that, and more follows. (At character 8.)",
             noExpression["detail"]!.GetValue<string>());
-        var noField = await ReadAsync(await PutAsync(own, "/populations/customers", CustomersWithOrders("equals(state, \"open\")")), HttpStatusCode.BadRequest);
+        var noField = await ReadAsync(
+            await PutAsync(own, "/populations/customers", CustomersWithOrders("orders.where(equals(state, \"open\"))")), HttpStatusCode.BadRequest);
         Assert.Equal(
-            "The expression of the filter of field 'open-orders' of entity 'customer' cannot be read. The path 'state' cannot be " +
+            "The expression of field 'open-orders' of entity 'customer' cannot be read. The path 'state' cannot be " +
             "followed: entity 'sales-order' has no field 'state'.",
             noField["detail"]!.GetValue<string>());
         var noSuchWay = await ReadAsync(await own.Client.GetAsync(Path + "?expressions=words"), HttpStatusCode.BadRequest);
         Assert.Equal("Expressions are given as 'tree' or as 'text', not as 'words'.", noSuchWay["detail"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task SomeOfAPopulationAreSaidOnceAsASubsetAndAnExpressionThatIsRefusedSaysWhereAndWhatToWrite()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        await ReadAsync(await PutAsync(own, "/populations/customers", Customers), HttpStatusCode.OK);
+
+        // The open orders are said once, by the members at hand and a condition, and counted by what stands after them.
+        object Orders(string openCount) => new
+        {
+            singularId = "sales-order",
+            pluralId = "sales-orders",
+            entityAttributeFields = new object[]
+            {
+                new { id = "order-number", kind = "text" },
+                new { id = "status", kind = "text" },
+                new { id = "amount", kind = "number" },
+                new { id = "is-open", kind = "boolean", expression = "equals(status, \"open\")" },
+            },
+            entityRelationFields = new object[] { new { id = "customer", target = "customer" } },
+            keyFields = new[] { "order-number" },
+            populationSubsetFields = new object[]
+            {
+                new { id = "open-orders", name = "Open Orders", target = "sales-orders", expression = "members().where(is-open)" },
+            },
+            populationAttributeFields = new object[]
+            {
+                new { id = "order-count", kind = "integer", expression = "members().count()" },
+                new { id = "open-count", kind = "integer", expression = openCount },
+                new { id = "open-amount", kind = "number", expression = "members().open-orders.sum(amount)" },
+            },
+            populationFieldOrder = new[] { "open-orders", "open-count", "order-count", "open-amount" },
+        };
+        var saved = await ReadAsync(await PutAsync(own, "/populations/sales-orders", Orders("members().open-orders.count()")), HttpStatusCode.OK);
+
+        // What is saved is the tree, with the members at hand and what is done with them as pieces of their own.
+        var subset = saved["definition"]!["populationSubsetFields"]![0]!;
+        Assert.Equal(("open-orders", "Open Orders", "sales-orders"), (subset["id"]!.GetValue<string>(), subset["name"]!.GetValue<string>(), subset["target"]!.GetValue<string>()));
+        Assert.Equal(("operation", "where"), (subset["expression"]!["piece"]!.GetValue<string>(), subset["expression"]!["operation"]!.GetValue<string>()));
+        Assert.Equal("members", subset["expression"]!["receiver"]!["piece"]!.GetValue<string>());
+
+        // It is given back either way, in the order it was said in, and a population that has no subset says nothing of any.
+        var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["populations"]!;
+        Assert.Equal(["customers", "sales-orders"], PluralIds(asText));
+        Assert.Null(asText[0]!["populationSubsetFields"]);
+        Assert.Equal("members().where(is-open)", asText[1]!["populationSubsetFields"]![0]!["expression"]!.GetValue<string>());
+        Assert.Equal(
+            ["members().count()", "members().open-orders.count()", "members().open-orders.sum(amount)"],
+            asText[1]!["populationAttributeFields"]!.AsArray().Select(each => each!["expression"]!.GetValue<string>()));
+        Assert.Equal(
+            ["open-orders", "open-count", "order-count", "open-amount"],
+            asText[1]!["populationFieldOrder"]!.AsArray().Select(each => each!.GetValue<string>()));
+
+        // A subset that is named with nothing before it is refused, with where it stands and what to write there.
+        var bare = await ReadAsync(await PutAsync(own, "/populations/sales-orders", Orders("open-orders.count()")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "The expression of field 'open-count' of population 'sales-orders' cannot be read. 'open-orders' is a subset of " +
+            "population 'sales-orders': some of its members. Say which members it is taken of, as in members().open-orders. " +
+            "(At character 1.)",
+            bare["detail"]!.GetValue<string>());
+        Assert.Equal(
+            ("SubsetWithoutMembers", 0, 11, "members().open-orders", "field 'open-count' of population 'sales-orders'"),
+            (bare["code"]!.GetValue<string>(), bare["position"]!.GetValue<int>(), bare["length"]!.GetValue<int>(),
+                bare["suggestion"]!.GetValue<string>(), bare["reference"]!.GetValue<string>()));
+
+        // So is a total that does not say whose members it is of, as one was written before the members at hand were
+        // written out: nothing is read as it was then.
+        var implied = await ReadAsync(await PutAsync(own, "/populations/sales-orders", Orders("count()")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "The expression of field 'open-count' of population 'sales-orders' cannot be read. count() does not say which members " +
+            "it is of. The members at hand are written out, as in members().count(). (At character 1.)",
+            implied["detail"]!.GetValue<string>());
+        Assert.Equal(
+            ("ImplicitMembers", 0, 7, "members().count()"),
+            (implied["code"]!.GetValue<string>(), implied["position"]!.GetValue<int>(), implied["length"]!.GetValue<int>(),
+                implied["suggestion"]!.GetValue<string>()));
+
+        // So is a line that is no expression, which has a place and nothing to write there.
+        var cut = await ReadAsync(await PutAsync(own, "/populations/sales-orders", Orders("members().where(")), HttpStatusCode.BadRequest);
+        Assert.Equal(
+            "'members().where(' is not an expression. A field, a value or a function is missing at the end. (At character 17.)",
+            cut["detail"]!.GetValue<string>());
+        Assert.Equal(("NotAnExpression", 16), (cut["code"]!.GetValue<string>(), cut["position"]!.GetValue<int>()));
+        Assert.Null(cut["suggestion"]);
+        Assert.Null(cut["reference"]);
+
+        // What was refused changed nothing.
+        var history = await ReadAsync(await own.Client.GetAsync(Path + "/populations/sales-orders/history"), HttpStatusCode.OK);
+        Assert.Single(history.AsArray());
+    }
+
+    [Fact]
+    public async Task AFieldLeadsToManyByARelationFieldThatLeadsBackOrByAFormulaAndNeverBoth()
+    {
+        await using var own = await StartApiOverSetUpDatabaseAsync();
+        await ReadAsync(await PutAsync(own, "/populations/customers", Customers), HttpStatusCode.OK);
+        await ReadAsync(
+            await PutAsync(own, "/populations/sales-orders", new
+            {
+                singularId = "sales-order",
+                pluralId = "sales-orders",
+                entityAttributeFields = new object[]
+                {
+                    new { id = "order-number", kind = "text" },
+                    new { id = "status", kind = "text" },
+                    new { id = "amount", kind = "number" },
+                    new { id = "is-open", kind = "boolean", expression = "equals(status, \"open\")" },
+                },
+                entityRelationFields = new object[] { new { id = "customer", target = "customer" } },
+                keyFields = new[] { "order-number" },
+                populationSubsetFields = new object[] { new { id = "open-orders", target = "sales-orders", expression = "members().where(is-open)" } },
+                populationAttributeFields = new object[] { new { id = "total-amount", kind = "number", expression = "members().sum(amount)" } },
+            }),
+            HttpStatusCode.OK);
+
+        // The orders of a customer lead back by a relation field. The open ones are what the subset takes of those,
+        // and the large ones what a condition does: each a field of its own, with a formula in place of a relation.
+        object CustomersLedTo(params object[] more) => new
+        {
+            singularId = "customer",
+            pluralId = "customers",
+            entityAttributeFields = new object[]
+            {
+                new { id = "customer-number", kind = "integer" },
+                new { id = "open-spend", kind = "number", expression = "open-orders.total-amount" },
+            },
+            entityPopulationFields = (object[])
+            [
+                new { id = "orders", target = "sales-orders", relation = "customer" },
+                new { id = "open-orders", name = "Open Orders", target = "sales-orders", expression = "orders.open-orders" },
+                new { id = "large-orders", target = "sales-orders", expression = "orders.where(greater-than(amount, 100))" },
+                .. more,
+            ],
+            keyFields = new[] { "customer-number" },
+        };
+        var saved = await ReadAsync(await PutAsync(own, "/populations/customers", CustomersLedTo()), HttpStatusCode.OK);
+
+        // What is saved names one source for each: the relation field, or the expression as its tree.
+        var fields = saved["definition"]!["entityPopulationFields"]!;
+        Assert.Equal("customer", fields[0]!["relation"]!.GetValue<string>());
+        Assert.Null(fields[0]!["expression"]);
+        Assert.Null(fields[1]!["relation"]);
+        Assert.Equal(["orders", "open-orders"], fields[1]!["expression"]!["path"]!.AsArray().Select(step => step!.GetValue<string>()));
+        Assert.Equal(("operation", "where"), (fields[2]!["expression"]!["piece"]!.GetValue<string>(), fields[2]!["expression"]!["operation"]!.GetValue<string>()));
+
+        var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["populations"]![0]!;
+        Assert.Equal(
+            [null, "orders.open-orders", "orders.where(greater-than(amount, 100))"],
+            asText["entityPopulationFields"]!.AsArray().Select(each => each!["expression"]?.GetValue<string>()));
+        Assert.Equal("open-orders.total-amount", asText["entityAttributeFields"]![1]!["expression"]!.GetValue<string>());
+
+        // A field says one of the two, and what its formula gives is many entities of the population it names.
+        async Task<JsonNode> RefusedAsync(object field) =>
+            await ReadAsync(await PutAsync(own, "/populations/customers", CustomersLedTo(field)), HttpStatusCode.BadRequest);
+        const string oneSource =
+            " of entity 'customer' must say where the entities it leads to come from: either the relation field that leads " +
+            "back to it or an expression, and not both.";
+        Assert.Equal(
+            "Field 'both'" + oneSource,
+            (await RefusedAsync(new { id = "both", target = "sales-orders", relation = "customer", expression = "orders" }))["detail"]!.GetValue<string>());
+        Assert.Equal(
+            "Field 'neither'" + oneSource,
+            (await RefusedAsync(new { id = "neither", target = "sales-orders" }))["detail"]!.GetValue<string>());
+
+        // A filter beside the relation field is how some of them were said before a field could be a formula. It is
+        // refused with what to write in its place, and is never read as a field that leads to all of them.
+        Assert.Equal(
+            "Field 'paid-orders' of population 'customers' has a filter, which a field that leads to many no longer takes: it says " +
+            "which entities it leads to by an expression that takes some of what another field leads to. In place of its relation " +
+            "and its filter, give it the expression orders.where(equals(status, \"paid\")): field 'orders' leads to all the " +
+            "entities that lead back by 'customer'.",
+            (await RefusedAsync(new { id = "paid-orders", target = "sales-orders", relation = "customer", filter = "equals(status, \"paid\")" }))
+                ["detail"]!.GetValue<string>());
+        Assert.Equal(
+            "Field 'counted' of entity 'customer' leads to many entities of population 'sales-orders' for each one, and its " +
+            "expression gives Integer for each member.",
+            (await RefusedAsync(new { id = "counted", target = "sales-orders", expression = "orders.count()" }))["detail"]!.GetValue<string>());
+
+        // What was refused changed nothing.
+        Assert.Equal(2, (await ReadAsync(await own.Client.GetAsync(Path + "/populations/customers/history"), HttpStatusCode.OK)).AsArray().Count);
+    }
+
+    [Fact]
+    public async Task ALayerAnEarlierVersionKeptWithAFilterOnAFieldIsNotReadAndItsHistoryShowsItAsItWasWritten()
+    {
+        var connection = await Api.CreateDatabaseAsync();
+        var database = new NpgsqlConnectionStringBuilder(connection).Database!;
+        await using var own = await Api.StartApiAsync(connection);
+        await ReadAsync(await own.Client.PostAsync("/api/administration/database/setup", null), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/customers", Customers), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrdersWithAll), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/customers", CustomersWithOrders()), HttpStatusCode.OK);
+
+        // What an earlier version kept: the open orders of a customer as the other side of the relation field with a
+        // filter, and the total of the orders as a sum that does not say whose members it is of.
+        const string customersThen =
+            """
+            {"singularId":"customer","pluralId":"customers","keyFields":["customer-number"],"entityAttributeFields":[{"id":"customer-number","kind":"integer"}],"entityRelationFields":[],"entityPopulationFields":[{"id":"orders","target":"sales-orders","relation":"customer"},{"id":"open-orders","target":"sales-orders","relation":"customer","filter":{"piece":"function","function":"equals","arguments":[{"piece":"field","path":["status"]},{"piece":"value","kind":"text","text":"open"}]}}],"populationSegmentFields":[],"populationAttributeFields":[]}
+            """;
+        const string totalThen = """{"piece":"function","function":"sum","arguments":[{"piece":"field","path":["amount"]}]}""";
+        async Task KeepAsync(string id, int revision, string document)
+        {
+            var text = document.Trim().Replace("'", "''");
+            await Api.ExecuteAsync($"UPDATE semantic_registry.object SET document = '{text}' WHERE kind = 'population' AND id = '{id}'", database);
+            await Api.ExecuteAsync(
+                $"UPDATE semantic_registry.object_revision SET document = '{text}' WHERE kind = 'population' AND id = '{id}' AND revision = {revision}",
+                database);
+        }
+
+        var orders = (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["populations"]![1]!.DeepClone();
+        orders["populationAttributeFields"]![1]!["expression"] = JsonNode.Parse(totalThen);
+        await KeepAsync("sales-orders", 1, orders.ToJsonString());
+        await KeepAsync("customers", 2, customersThen);
+
+        // The layer is not read, and nothing of it is taken for something else: it is told why, with what the field
+        // would be written as now, and where it says what to do with such a layer.
+        const string told =
+            "The semantic layer this database keeps holds a definition that is not written as one is now, so the layer is not " +
+            "read. Field 'open-orders' of population 'customers' has a filter, which a field that leads to many no longer takes: it " +
+            "says which entities it leads to by an expression that takes some of what another field leads to. In place of its " +
+            "relation and its filter, give it the expression orders.where(equals(status, \"open\")): field 'orders' leads to all the " +
+            "entities that lead back by 'customer'. An earlier version of AbcDw kept it that way. The README says, under 'An older " +
+            "development database', how such a layer is cleared.";
+        Assert.Equal(told, (await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.Conflict))["detail"]!.GetValue<string>());
+        Assert.Equal(
+            told,
+            (await ReadAsync(await PutAsync(own, "/populations/customers", CustomersWithOrders("orders.where(equals(status, \"open\"))")), HttpStatusCode.Conflict))
+                ["detail"]!.GetValue<string>());
+        var listed = await own.Client.PostAsJsonAsync(Path + "/members/pages", new { source = new { population = "customers" } });
+        Assert.Equal(told, (await ReadAsync(listed, HttpStatusCode.Conflict))["detail"]!.GetValue<string>());
+
+        // Its history is shown as it was written, the filter and the sum as the lines they were, and as the trees that were kept.
+        var historyPath = Path + "/populations/customers/history";
+        var then = (await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=text"), HttpStatusCode.OK))[0]!["definition"]!;
+        var open = then["entityPopulationFields"]![1]!;
+        Assert.Equal(("open-orders", "customer", "equals(status, \"open\")"), (open["id"]!.GetValue<string>(), open["relation"]!.GetValue<string>(), open["filter"]!.GetValue<string>()));
+        var asTree = (await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK))[0]!["definition"]!;
+        Assert.Equal("equals", asTree["entityPopulationFields"]![1]!["filter"]!["function"]!.GetValue<string>());
+        var ordersThen = (await ReadAsync(await own.Client.GetAsync(Path + "/populations/sales-orders/history?expressions=text"), HttpStatusCode.OK))[0]!;
+        Assert.Equal("sum(amount)", ordersThen["definition"]!["populationAttributeFields"]![1]!["expression"]!.GetValue<string>());
+
+        // Cleared as the README says, the database keeps a layer with nothing in it, which is entered again.
+        await Api.ExecuteAsync("DELETE FROM semantic_registry.object_revision; DELETE FROM semantic_registry.object;", database);
+        Assert.Empty((await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK))["populations"]!.AsArray());
+        await ReadAsync(await PutAsync(own, "/populations/customers", Customers), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/sales-orders", SalesOrdersWithAll), HttpStatusCode.OK);
+        await ReadAsync(await PutAsync(own, "/populations/customers", CustomersWithOrders("orders.where(equals(status, \"open\"))")), HttpStatusCode.OK);
+        Assert.Equal(2, (await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK)).AsArray().Count);
     }
 
     [Fact]
@@ -369,7 +631,7 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
             keyFields = new[] { "order-number" },
             entityFieldOrder = order,
             populationSegmentFields = new object[] { new { id = "status", kind = "text", expression = "status" } },
-            populationAttributeFields = new object[] { new { id = "order-count", kind = "integer", expression = "count()" } },
+            populationAttributeFields = new object[] { new { id = "order-count", kind = "integer", expression = "members().count()" } },
             populationFieldOrder = orderOfAll,
         };
         await ReadAsync(await PutAsync(own, "/populations/customers", Customers), HttpStatusCode.OK);
@@ -661,8 +923,8 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         calls["populationAttributeFields"] = JsonNode.Parse(
             """
             [
-              { "id": "total-calls", "kind": "integer", "expression": "count()" },
-              { "id": "average-duration", "kind": "number", "expression": "average(duration)" }
+              { "id": "total-calls", "kind": "integer", "expression": "members().count()" },
+              { "id": "average-duration", "kind": "number", "expression": "members().average(duration)" }
             ]
             """);
         return calls;
@@ -677,13 +939,14 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
         var saved = await ReadAsync(await PutAsync(own, "/populations/calls", CallsWithAllCalls(), "With what is said of all calls."), HttpStatusCode.OK);
 
         // What is saved, and given when nothing else is asked, is the tree.
-        Assert.Equal("function", saved["definition"]!["populationAttributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
+        Assert.Equal("operation", saved["definition"]!["populationAttributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
         var layer = await ReadAsync(await own.Client.GetAsync(Path), HttpStatusCode.OK);
         Assert.Equal(["calls", "people"], PluralIds(layer["populations"]));
         var asTree = layer["populations"]![0]!;
         Assert.Equal("All Calls", asTree["pluralName"]!.GetValue<string>());
         Assert.Equal(["person", "state"], asTree["populationSegmentFields"]![0]!["expression"]!["path"]!.AsArray().Select(step => step!.GetValue<string>()));
-        Assert.Equal("count", asTree["populationAttributeFields"]![0]!["expression"]!["function"]!.GetValue<string>());
+        Assert.Equal("count", asTree["populationAttributeFields"]![0]!["expression"]!["operation"]!.GetValue<string>());
+        Assert.Equal("members", asTree["populationAttributeFields"]![0]!["expression"]!["receiver"]!["piece"]!.GetValue<string>());
 
         // A population that says nothing of all its entities is given with the two lists empty, and no name it was not given.
         var plain = layer["populations"]![1]!;
@@ -698,15 +961,15 @@ public sealed class SemanticApiTests(ApiFixture api) : ApiTests(api)
 
         var asText = (await ReadAsync(await own.Client.GetAsync(Path + "?expressions=text"), HttpStatusCode.OK))["populations"]![0]!;
         Assert.Equal("person.state", asText["populationSegmentFields"]![0]!["expression"]!.GetValue<string>());
-        Assert.Equal("count()", asText["populationAttributeFields"]![0]!["expression"]!.GetValue<string>());
-        Assert.Equal("average(duration)", asText["populationAttributeFields"]![1]!["expression"]!.GetValue<string>());
+        Assert.Equal("members().count()", asText["populationAttributeFields"]![0]!["expression"]!.GetValue<string>());
+        Assert.Equal("members().average(duration)", asText["populationAttributeFields"]![1]!["expression"]!.GetValue<string>());
 
         // Its history gives each revision the same two ways.
         var historyPath = Path + "/populations/calls/history";
         var revision = (await ReadAsync(await own.Client.GetAsync(historyPath), HttpStatusCode.OK))[0]!;
-        Assert.Equal("function", revision["definition"]!["populationAttributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
+        Assert.Equal("operation", revision["definition"]!["populationAttributeFields"]![0]!["expression"]!["piece"]!.GetValue<string>());
         var revisionAsText = (await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=text"), HttpStatusCode.OK))[0]!;
-        Assert.Equal("count()", revisionAsText["definition"]!["populationAttributeFields"]![0]!["expression"]!.GetValue<string>());
+        Assert.Equal("members().count()", revisionAsText["definition"]!["populationAttributeFields"]![0]!["expression"]!.GetValue<string>());
         Assert.Equal("With what is said of all calls.", revisionAsText["comment"]!.GetValue<string>());
         await ReadAsync(await own.Client.GetAsync(historyPath + "?expressions=words"), HttpStatusCode.BadRequest);
 

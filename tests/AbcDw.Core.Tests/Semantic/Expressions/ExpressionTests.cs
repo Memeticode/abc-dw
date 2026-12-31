@@ -64,8 +64,17 @@ public sealed class ExpressionTests
     private static FunctionExpression Apply(string function, params Expression[] arguments) =>
         new() { Function = function, Arguments = arguments };
 
+    /// <summary>What is done with the members at hand: <c>members().sum(amount)</c>.</summary>
+    private static OperationExpression Members(string operation, params Expression[] arguments) =>
+        new() { Operation = operation, Receiver = new MembersExpression(), Arguments = arguments };
+
+    /// <summary>The refusal of an expression that is about one entity.</summary>
     private static string Refusal(Population about, Expression expression) =>
-        Assert.Throws<ArgumentException>(() => Model.ResultOf(about, expression)).Message;
+        Assert.ThrowsAny<ArgumentException>(() => Model.ResultOf(about, expression)).Message;
+
+    /// <summary>The refusal of an expression that says something of all the members at hand.</summary>
+    private static string RefusalOfAll(Population about, Expression expression) =>
+        Assert.ThrowsAny<ArgumentException>(() => Model.ResultOfAll(about, expression)).Message;
 
     [Fact]
     public void TheModelTheseTestsReadAgainstFollowsTheRules()
@@ -143,8 +152,13 @@ public sealed class ExpressionTests
             "something population 'sales-orders' says of all its members.",
             Refusal(Customer, Field("orders")));
         Assert.Equal(
-            "The path 'orders.amount' cannot be followed: population 'sales-orders' has no field 'amount'.",
-            Refusal(Customer, Field("orders", "amount")));
+            "'amount' is a field of each entity of population 'sales-orders', and what stands before it gives many of them, so it " +
+            "has no one value there. Go on to something population 'sales-orders' says of all its members, or make one value of " +
+            "what each has, as in orders.sum(amount). (At character 8.)",
+            Assert.Throws<ExpressionException>(() => Model.ResultOf(Customer, Field("orders", "amount"))).Message);
+        Assert.Equal(
+            "The path 'orders.margin' cannot be followed: population 'sales-orders' has no field 'margin'.",
+            Refusal(Customer, Field("orders", "margin")));
         Assert.Equal(
             "The path 'orders.status' cannot be followed: field 'status' of population 'sales-orders' is " +
             "a segment, which each member has, and not something the population says of all its members.",
@@ -279,7 +293,8 @@ public sealed class ExpressionTests
         Assert.Equal((ExpressionLevel.Member, ValueKind.Number), Of(Apply("divide", Field("lines"), Field("lines"))));
 
         // Of all the members together, and of stated values alone, which are of no level.
-        Assert.Equal((ExpressionLevel.Set, ValueKind.Number), Of(Apply("divide", Apply("sum", Field("amount")), Apply("count"))));
+        var ofAll = Model.ResultOfAll(SalesOrder, Apply("divide", Members("sum", Field("amount")), Members("count")));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Number), (ofAll.Level, ofAll.Kind));
         Assert.Equal((null, ValueKind.Integer), Of(Apply("subtract", Value(ValueKind.Integer, "5"), Value(ValueKind.Integer, "2"))));
     }
 
@@ -299,7 +314,7 @@ public sealed class ExpressionTests
             Refusal(SalesOrder, Apply("add", Field("amounts"), Field("amount"))));
         Assert.Equal(
             "The function 'add' cannot set something each member has beside something of all the members together.",
-            Refusal(SalesOrder, Apply("add", Field("amount"), Apply("count"))));
+            RefusalOfAll(SalesOrder, Apply("add", Field("amount"), Members("count"))));
     }
 
     // A part of a date
@@ -315,7 +330,8 @@ public sealed class ExpressionTests
 
         Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, false), Of(Apply("year", Field("ordered-on"))));
         Assert.Equal((ExpressionLevel.Member, ValueKind.Integer, false), Of(Apply("month", Field("ordered-on"))));
-        Assert.Equal((ExpressionLevel.Set, ValueKind.Integer, false), Of(Apply("year", Apply("maximum", Field("ordered-on")))));
+        var latest = Model.ResultOfAll(SalesOrder, Apply("year", Members("maximum", Field("ordered-on"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Integer, false), (latest.Level, latest.Kind, latest.RanksMembers));
         Assert.Equal((null, ValueKind.Integer, false), Of(Apply("month", Value(ValueKind.Date, "2026-03-01"))));
         Assert.Equal((null, ValueKind.Integer, false), Of(Apply("year", Value(ValueKind.DateTime, "2026-03-01T14:30:00"))));
 
@@ -356,7 +372,7 @@ public sealed class ExpressionTests
             [10, 4, 5],
             new[] { tenth, Apply("quartile", Field("amount")), Apply("ntile", Field("amount"), Value(ValueKind.Integer, "5")) }
                 .Select(ExpressionFunction.GroupsOf));
-        Assert.Null(ExpressionFunction.GroupsOf(Apply("sum", Field("amount"))));
+        Assert.Null(ExpressionFunction.GroupsOf(Apply("sum", Field("amounts"))));
         Assert.Null(ExpressionFunction.GroupsOf(Apply("ntile", Field("amount"), Field("lines"))));
 
         // Whatever is worked out from a rank takes the others to tell too, and a field by itself does not.
@@ -389,7 +405,7 @@ public sealed class ExpressionTests
             Refusal(SalesOrder, Apply("decile", Field("is-returned"))));
         Assert.Equal(
             "The function 'decile' was given one value that is of all the members together, and takes a value each member has.",
-            Refusal(SalesOrder, Apply("decile", Apply("sum", Field("amount")))));
+            RefusalOfAll(SalesOrder, Apply("decile", Members("sum", Field("amount")))));
         Assert.Equal(
             "The function 'decile' was given a stated value, which is the same for every member and puts none before another.",
             Refusal(SalesOrder, Apply("decile", Value(ValueKind.Integer, "5"))));
@@ -404,36 +420,57 @@ public sealed class ExpressionTests
         Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "-4"))));
         Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Number, "2.5"))));
         Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Field("lines"))));
-        Assert.Equal(groups, Refusal(SalesOrder, Apply("ntile", Field("amount"), Apply("count"))));
+        Assert.Equal(groups, RefusalOfAll(SalesOrder, Apply("ntile", Field("amount"), Members("count"))));
         Model.ResultOf(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "2")));
         Model.ResultOf(SalesOrder, Apply("ntile", Field("amount"), Value(ValueKind.Integer, "1000")));
 
         // Nothing is made one of a rank: it is what the members are told apart by.
         const string noneOfIt = " was given the rank of each member among the others, and nothing is made one of that. A rank is what a segment tells the members apart by.";
+        Assert.Equal("The operation 'sum'" + noneOfIt + " (At character 15.)", RefusalOfAll(SalesOrder, Members("sum", tenth)));
+        Assert.Equal(
+            "The operation 'maximum'" + noneOfIt + " (At character 19.)",
+            RefusalOfAll(SalesOrder, Members("maximum", Apply("quartile", Field("amount")))));
+        Assert.Equal(
+            "The operation 'average'" + noneOfIt + " (At character 19.)",
+            RefusalOfAll(SalesOrder, Members("average", Apply("ntile", Field("amount"), Value(ValueKind.Integer, "3")))));
         Assert.Equal("The function 'sum'" + noneOfIt, Refusal(SalesOrder, Apply("sum", tenth)));
-        Assert.Equal("The function 'maximum'" + noneOfIt, Refusal(SalesOrder, Apply("maximum", Apply("quartile", Field("amount")))));
-        Assert.Equal("The function 'average'" + noneOfIt, Refusal(SalesOrder, Apply("average", Apply("ntile", Field("amount"), Value(ValueKind.Integer, "3")))));
     }
 
     [Fact]
-    public void AFunctionOfManyGivenWhatEachMemberHasMakesOneValueForAllOfThem()
+    public void WhatEachMemberHasIsMadeOneOfForAllOfThemByWhatIsDoneWithTheMembers()
     {
-        var total = Model.ResultOf(SalesOrder, Apply("sum", Field("amount")));
+        (ExpressionLevel? Level, ValueKind? Kind) OfAll(Expression expression) =>
+            (Model.ResultOfAll(SalesOrder, expression).Level, Model.ResultOfAll(SalesOrder, expression).Kind);
 
-        Assert.Equal(ExpressionLevel.Set, total.Level);
-        Assert.Equal(ValueKind.Number, total.Kind);
-        Assert.Equal(ValueKind.Integer, Model.ResultOf(SalesOrder, Apply("sum", Field("lines"))).Kind);
-        Assert.Equal(ValueKind.Number, Model.ResultOf(SalesOrder, Apply("average", Field("lines"))).Kind);
-        Assert.Equal(ValueKind.Date, Model.ResultOf(SalesOrder, Apply("maximum", Field("ordered-on"))).Kind);
-        Assert.Equal(ValueKind.Text, Model.ResultOf(SalesOrder, Apply("minimum", Field("customer", "country"))).Kind);
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Number), OfAll(Members("sum", Field("amount"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Integer), OfAll(Members("sum", Field("lines"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Number), OfAll(Members("average", Field("lines"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Date), OfAll(Members("maximum", Field("ordered-on"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Text), OfAll(Members("minimum", Field("customer", "country"))));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Integer), OfAll(Members("count")));
 
-        var count = Model.ResultOf(SalesOrder, Apply("count"));
-        Assert.Equal(ExpressionLevel.Set, count.Level);
-        Assert.Equal(ValueKind.Integer, count.Kind);
+        // A function of the same name is of the values of a list or a map. Given nothing, or one value each member has,
+        // it does not say which entities it is of, whether it stands where all the members are at hand or one of them.
+        Assert.Equal(
+            "sum(amount) does not say which members it is of. The members at hand are written out, as in members().sum(amount). " +
+            "(At character 1.)",
+            RefusalOfAll(SalesOrder, Apply("sum", Field("amount"))));
+        Assert.Equal(
+            "count() does not say which members it is of. The members at hand are written out, as in members().count(). " +
+            "(At character 1.)",
+            RefusalOfAll(SalesOrder, Apply("count")));
+        Assert.Equal(
+            "sum(amount) does not say which entities it is of. What stands here is about one entity of population " +
+            "'sales-orders', so they are the entities a field of it leads to. (At character 1.)",
+            Refusal(SalesOrder, Apply("sum", Field("amount"))));
+        Assert.Equal(
+            "count() does not say which entities it is of. What stands here is about one entity of population 'customers', " +
+            "so they are the entities a field of it leads to, as in orders.count(). (At character 1.)",
+            Refusal(Customer, Apply("count")));
     }
 
     [Fact]
-    public void AFunctionOfManyTakesOneThingOfAKindItCanWorkWith()
+    public void AFunctionOfManyTakesOneListOrMapOfAKindItCanWorkWith()
     {
         Assert.Equal("The function 'sum' takes numbers, and was given Text.", Refusal(SalesOrder, Apply("sum", Field("status"))));
         Assert.Equal(
@@ -445,30 +482,35 @@ public sealed class ExpressionTests
             "The function 'minimum' takes values that can be put in an order, and was given entity 'customer'.",
             Refusal(SalesOrder, Apply("minimum", Field("customer"))));
         Assert.Equal(
-            "The function 'sum' takes one list or map, or one thing each member has, and was given 2.",
-            Refusal(SalesOrder, Apply("sum", Field("amount"), Field("lines"))));
+            "The function 'sum' takes one list or map, and was given 2.",
+            Refusal(SalesOrder, Apply("sum", Field("amounts"), Field("lines"))));
         Assert.Equal(
-            "The function 'count' counts the members when it is given nothing, or the values of a list or a map, " +
-            "and was given Text.",
+            "The function 'count' takes one list or map, and was given 2.",
+            Refusal(SalesOrder, Apply("count", Field("amounts"), Field("labels"))));
+        Assert.Equal(
+            "The function 'count' counts the values of a list or a map, and was given Text.",
             Refusal(SalesOrder, Apply("count", Field("status"))));
         Assert.Equal(
-            "The function 'sum' takes a list or a map, or something each member has, and was given a stated value.",
+            "The function 'sum' takes a list or a map, and was given a stated value.",
             Refusal(SalesOrder, Apply("sum", Value(ValueKind.Number, "5"))));
     }
 
     [Fact]
-    public void WhatIsOfTheSetIsNeverTurnedBackOrAddedUpAgain()
+    public void WhatIsOfAllTheMembersIsNeverTurnedBackOrAddedUpAgain()
     {
+        Assert.Equal(
+            "members() cannot stand between the brackets of 'sum': what stands there is about one entity of population " +
+            "'sales-orders', and not about the members at hand. (At character 15.)",
+            RefusalOfAll(SalesOrder, Members("sum", Members("sum", Field("amount")))));
         Assert.Equal(
             "The function 'sum' was given one value that is already of all the members together, and there is nothing " +
             "more to make one of.",
-            Refusal(SalesOrder, Apply("sum", Apply("sum", Field("amount")))));
+            RefusalOfAll(SalesOrder, Apply("sum", Field("total-amount"))));
         Assert.Equal(
             "The function 'greater-than' cannot set something each member has beside something of all the members together.",
-            Refusal(SalesOrder, Apply("greater-than", Field("amount"), Apply("average", Field("amount")))));
+            RefusalOfAll(SalesOrder, Apply("greater-than", Field("amount"), Members("average", Field("amount")))));
 
-        var manyOrders = Model.ResultOf(
-            SalesOrder, Apply("greater-than", Apply("count"), Value(ValueKind.Integer, "10")));
+        var manyOrders = Model.ResultOfAll(SalesOrder, Apply("greater-than", Members("count"), Value(ValueKind.Integer, "10")));
         Assert.Equal(ExpressionLevel.Set, manyOrders.Level);
         Assert.Equal(ValueKind.Boolean, manyOrders.Kind);
     }
@@ -481,7 +523,10 @@ public sealed class ExpressionTests
 
         Assert.Equal(ExpressionLevel.Member, bigCustomers.Level);
         Assert.Equal(ValueKind.Boolean, bigCustomers.Kind);
-        Assert.Equal(ExpressionLevel.Set, Model.ResultOf(Customer, Apply("sum", Field("orders", "total-amount"))).Level);
+
+        // It is one value each customer has, which is made one of for all the customers as any other is.
+        var ofAll = Model.ResultOfAll(Customer, Members("sum", Field("orders", "total-amount")));
+        Assert.Equal((ExpressionLevel.Set, ValueKind.Number), (ofAll.Level, ofAll.Kind));
     }
 
     // Lists and maps
@@ -508,18 +553,24 @@ public sealed class ExpressionTests
     [Fact]
     public void TheSumOfTheSumOfAListAddsUpEachMembersListAndThenTheMembers()
     {
-        var total = Model.ResultOf(SalesOrder, Apply("sum", Apply("sum", Field("amounts"))));
+        var total = Model.ResultOfAll(SalesOrder, Members("sum", Apply("sum", Field("amounts"))));
 
         Assert.Equal(ExpressionLevel.Set, total.Level);
         Assert.Equal(ValueKind.Number, total.Kind);
         Assert.True(total.IsOneValue);
-        Assert.Equal(
-            "The function 'sum' was given one value that is already of all the members together, and there is nothing " +
-            "more to make one of.",
-            Refusal(SalesOrder, Apply("sum", Apply("sum", Apply("sum", Field("amounts"))))));
 
-        var largestOfAll = Model.ResultOf(SalesOrder, Apply("maximum", Apply("maximum", Field("amounts"))));
+        var largestOfAll = Model.ResultOfAll(SalesOrder, Members("maximum", Apply("maximum", Field("amounts"))));
         Assert.Equal(ExpressionLevel.Set, largestOfAll.Level);
+
+        // The list is made one of by the function, and the members by what is done with them: neither does the other's.
+        Assert.Equal(
+            "The operation 'sum' takes one value each of the entities has, and was given List of Number. Make one value of " +
+            "each list or map first, with a function, as in sum(...). (At character 15.)",
+            RefusalOfAll(SalesOrder, Members("sum", Field("amounts"))));
+        Assert.Equal(
+            "sum(sum(amounts)) does not say which members it is of. The members at hand are written out, as in " +
+            "members().sum(sum(amounts)). (At character 1.)",
+            RefusalOfAll(SalesOrder, Apply("sum", Apply("sum", Field("amounts")))));
     }
 
     [Fact]
@@ -535,7 +586,7 @@ public sealed class ExpressionTests
         Assert.Equal(ExpressionLevel.Member, ofOneOrder.Level);
         Assert.True(ofOneOrder.IsOneValue);
 
-        var ofAll = Model.ResultOf(SalesOrder, Apply("sum", Apply("sum", Apply("sum", Field("matrix")))));
+        var ofAll = Model.ResultOfAll(SalesOrder, Members("sum", Apply("sum", Apply("sum", Field("matrix")))));
         Assert.Equal(ExpressionLevel.Set, ofAll.Level);
 
         var lengths = Model.ResultOf(SalesOrder, Apply("count", Field("matrix")));

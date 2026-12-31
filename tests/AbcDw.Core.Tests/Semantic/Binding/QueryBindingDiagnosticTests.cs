@@ -240,21 +240,25 @@ public sealed class QueryBindingDiagnosticTests
     {
         var people = CallFixture.People with
         {
-            EntityPopulationFields = [new() { Id = "hot-calls", Target = "calls", Relation = "person", Filter = CallFixture.IsHot }],
+            EntityPopulationFields =
+            [
+                new() { Id = "calls", Target = "calls", Relation = "person" },
+                new() { Id = "hot-calls", Target = "calls", Expression = CallFixture.Where("calls", CallFixture.IsHot) },
+            ],
         };
         var calls = CallFixture.PlainCalls with
         {
             PopulationAttributeFields =
             [
                 .. CallFixture.Calls.PopulationAttributeFields,
-                new() { Id = "topics", Kind = ValueKind.Integer, Expression = CallFixture.Apply("sum", CallFixture.Apply("count", CallFixture.Field("topics"))) },
+                new() { Id = "topics", Kind = ValueKind.Integer, Expression = CallFixture.Members("sum", CallFixture.Apply("count", CallFixture.Field("topics"))) },
 
                 // Outside the sum, 'topics' is the attribute above, and not the list each call has.
-                new() { Id = "topics-a-call", Kind = ValueKind.Number, Expression = CallFixture.Apply("divide", CallFixture.Field("topics"), CallFixture.Apply("count")) },
+                new() { Id = "topics-a-call", Kind = ValueKind.Number, Expression = CallFixture.Apply("divide", CallFixture.Field("topics"), CallFixture.Members("count")) },
                 new()
                 {
                     Id = "is-busy", Kind = ValueKind.Boolean,
-                    Expression = CallFixture.Apply("greater-than", CallFixture.Apply("count"), CallFixture.Value(ValueKind.Integer, "100")),
+                    Expression = CallFixture.Apply("greater-than", CallFixture.Members("count"), CallFixture.Value(ValueKind.Integer, "100")),
                 },
             ],
         };
@@ -455,7 +459,7 @@ public sealed class QueryBindingDiagnosticTests
                 new()
                 {
                     Id = "is-many", Kind = ValueKind.Boolean,
-                    Expression = CallFixture.Apply("greater-than", CallFixture.Apply("count"), CallFixture.Value(ValueKind.Integer, "100")),
+                    Expression = CallFixture.Apply("greater-than", CallFixture.Members("count"), CallFixture.Value(ValueKind.Integer, "100")),
                 },
                 new() { Id = "short-by", Kind = ValueKind.Number, Expression = CallFixture.Apply("subtract", CallFixture.Field("target"), CallFixture.Field("total-amount")) },
             ]);
@@ -566,7 +570,7 @@ public sealed class QueryBindingDiagnosticTests
             EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
             EntityRelationFields = [new() { Id = "route", Target = "route" }],
             KeyFields = ["id"],
-            PopulationAttributeFields = [new() { Id = "trip-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+            PopulationAttributeFields = [new() { Id = "trip-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
         };
         var model = new SemanticModel { Populations = [route, trip] };
         model.Check();
@@ -605,7 +609,7 @@ public sealed class QueryBindingDiagnosticTests
                 new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("orders", "total-worth") },
             ],
             ofOrder: [new() { Id = "worth", Kind = ValueKind.Number, Expression = CallFixture.Field("customer", "worth") }],
-            ofAllOrders: [new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("worth")) }]);
+            ofAllOrders: [new() { Id = "total-worth", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("worth")) }]);
         Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(round.Check).Message);
         var layer = SpendingLayer(round);
 
@@ -646,7 +650,7 @@ public sealed class QueryBindingDiagnosticTests
                 new() { Id = "rank", Kind = ValueKind.Number, Expression = CallFixture.Apply("add", CallFixture.Field("orders", "total-rank"), CallFixture.Value(ValueKind.Integer, "1")) },
             ],
             ofOrder: [new() { Id = "rank", Kind = ValueKind.Number, Expression = CallFixture.Apply("multiply", CallFixture.Field("customer", "rank"), CallFixture.Value(ValueKind.Integer, "2")) }],
-            ofAllOrders: [new() { Id = "total-rank", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("rank")) }]);
+            ofAllOrders: [new() { Id = "total-rank", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("rank")) }]);
         Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(round.Check).Message);
         var layer = SpendingLayer(round);
 
@@ -758,7 +762,7 @@ public sealed class QueryBindingDiagnosticTests
 
     /// <summary>
     /// The people of a firm: each names the one they report to, and leads to those who report
-    /// to them, and to the leaders among those, by the filter that is given. Nothing that is
+    /// to them, and to the leaders among those, by the condition that is given. Nothing that is
     /// saved is defined like the fields a test adds here.
     /// </summary>
     private static (SemanticLayer Layer, BindingCatalog Catalog) Firm(
@@ -777,10 +781,12 @@ public sealed class QueryBindingDiagnosticTests
                     EntityPopulationFields =
                     [
                         new() { Id = "reports", Target = "employees", Relation = "manager" },
-                        new() { Id = "leading", Target = "employees", Relation = "manager", Filter = leaders },
+                        leaders is null
+                            ? new() { Id = "leading", Target = "employees", Relation = "manager" }
+                            : new() { Id = "leading", Target = "employees", Expression = CallFixture.Where("reports", leaders) },
                     ],
                     KeyFields = ["id"],
-                    PopulationAttributeFields = [new() { Id = "head-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }, .. ofAllEmployees],
+                    PopulationAttributeFields = [new() { Id = "head-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }, .. ofAllEmployees],
                 },
             ],
         };
@@ -799,7 +805,7 @@ public sealed class QueryBindingDiagnosticTests
         // them again, without end. A model that is checked refuses it, and one that never was is not followed.
         var (round, catalog) = Firm(
             [new() { Id = "team", Kind = ValueKind.Integer, Expression = CallFixture.Field("reports", "team-total") }],
-            [new() { Id = "team-total", Kind = ValueKind.Integer, Expression = CallFixture.Apply("sum", CallFixture.Field("team")) }]);
+            [new() { Id = "team-total", Kind = ValueKind.Integer, Expression = CallFixture.Members("sum", CallFixture.Field("team")) }]);
         Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(round.Model.Check).Message);
         const string itself =
             "Attribute 'team-total' of population 'employees' cannot be read. Nothing can be worked out from " +
@@ -817,25 +823,24 @@ public sealed class QueryBindingDiagnosticTests
         var ofAll = Assert.Single(Told(OfEmployees(""" "attributes": [{ "id": "total", "attribute": "team-total" }] """, kind: "aggregate"), round, catalog));
         Assert.Equal((BindingDiagnosticCode.CircularDefinition, "$.root.attributes[0].attribute", itself), (ofAll.Code, ofAll.Path, ofAll.Message));
 
-        // The leaders someone leads are those who lead a leader: a filter that asks itself of the members each member leads to.
+        // The leaders someone leads are those who lead a leader: a condition that asks itself of the members each member leads to.
         var (leading, _) = Firm(
             [], [], CallFixture.Apply("greater-than", CallFixture.Field("leading", "head-count"), CallFixture.Value(ValueKind.Integer, "0")));
         Assert.StartsWith("Nothing can be worked out from itself: ", Assert.Throws<ArgumentException>(leading.Model.Check).Message);
         var ofLeaders = Assert.Single(Told(OfEmployees(""" "fields": [{ "id": "leading", "path": "leading.head-count" }] """), leading, catalog));
         Assert.Equal(
-            (BindingDiagnosticCode.CircularDefinition, "$.root.fields[0].path", "people", "the filter of field 'leading' of entity 'employee'"),
+            (BindingDiagnosticCode.CircularDefinition, "$.root.fields[0].path", "people", "field 'leading' of entity 'employee'"),
             (ofLeaders.Code, ofLeaders.Path, ofLeaders.Node, ofLeaders.Reference));
         Assert.Equal(
-            "The filter of field 'leading' of entity 'employee' cannot be read. Nothing can be worked out from itself: the filter of " +
-            "field 'leading' of entity 'employee', which reads the filter of field 'leading' of entity 'employee'. Change the " +
-            "expression of one of them.",
+            "Field 'leading' of entity 'employee' cannot be read. Nothing can be worked out from itself: field 'leading' of entity " +
+            "'employee', which reads field 'leading' of entity 'employee'. Change the expression of one of them.",
             ofLeaders.Message);
 
         // What ends is followed, also where every level is of the same entity: how many report to those who report to
         // someone is a count of people for each of the people who report, added up.
         var (ending, _) = Firm(
             [new() { Id = "direct", Kind = ValueKind.Integer, Expression = CallFixture.Field("reports", "head-count") }],
-            [new() { Id = "below", Kind = ValueKind.Integer, Expression = CallFixture.Apply("sum", CallFixture.Field("direct")) }]);
+            [new() { Id = "below", Kind = ValueKind.Integer, Expression = CallFixture.Members("sum", CallFixture.Field("direct")) }]);
         ending.Model.Check();
         var binding = QueryFixtures.Parse(OfEmployees(""" "fields": [{ "id": "direct", "path": "direct" }, { "id": "below", "path": "reports.below" }] """))
             .Bind(ending, catalog);

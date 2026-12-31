@@ -52,11 +52,13 @@ internal static class ReportAgentTools
         "a filter is given, over only those of them it is true for. So a rate is a division of a measure with a filter by " +
         "the same measure without, and a share of the row above is a division of scope current by scope parent. " +
         "Never work a share out from the rows of a page: ask the query for it. " +
+        "An aggregate node can also say 'subsets', a list of {\"id\": \"output ID\", \"subset\": \"subset ID\"}: how many of " +
+        "the members of the row each subset of the population holds, 0 where it holds none. Their outputs come after the others. " +
         "Each of 'children' is {\"scope\": \"parentMembers\", \"node\": node}, a node asked again for each row about the " +
         "members of that row, or {\"scope\": \"related\", \"through\": \"field ID\", \"node\": node}, asked about what a " +
         "row of members leads to through a field. An output ID is the name a report shows a value by, and it and the ID " +
         "of a node are yours to give, written as every ID is: lower-case letters, digits, underscores, and hyphens. " +
-        "The populations, segments, attributes, and fields a query names are those semantic_get lists.";
+        "The populations, segments, subsets, attributes, and fields a query names are those semantic_get lists.";
 
     private const string ElementNote =
         "An element is an object with 'id', its own within the report, and 'kind'. " +

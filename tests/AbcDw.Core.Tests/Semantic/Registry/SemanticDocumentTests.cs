@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using AbcDw.Semantic;
 using Xunit;
 
@@ -37,11 +38,18 @@ public sealed class SemanticDocumentTests
                 Id = "open-orders",
                 Name = "Open Orders",
                 Target = "sales-orders",
-                Relation = "customer",
-                Filter = new FunctionExpression
+                Expression = new OperationExpression
                 {
-                    Function = "equals",
-                    Arguments = [new FieldExpression { Path = ["status"] }, new ValueExpression { Kind = ValueKind.Text, Text = "open" }],
+                    Operation = "where",
+                    Receiver = new FieldExpression { Path = ["orders"] },
+                    Arguments =
+                    [
+                        new FunctionExpression
+                        {
+                            Function = "equals",
+                            Arguments = [new FieldExpression { Path = ["status"] }, new ValueExpression { Kind = ValueKind.Text, Text = "open" }],
+                        },
+                    ],
                 },
             },
         ],
@@ -62,9 +70,10 @@ public sealed class SemanticDocumentTests
             {
                 Id = "total-amount",
                 Kind = ValueKind.Number,
-                Expression = new FunctionExpression
+                Expression = new OperationExpression
                 {
-                    Function = "sum",
+                    Operation = "sum",
+                    Receiver = new MembersExpression(),
                     Arguments = [new FunctionExpression { Function = "sum", Arguments = [new FieldExpression { Path = ["amounts"] }] }],
                 },
             },
@@ -176,12 +185,13 @@ public sealed class SemanticDocumentTests
         Assert.Equal(
             ("lines", "sales-order-lines", "order"),
             (orders.EntityPopulationFields[0].Id, orders.EntityPopulationFields[0].Target, orders.EntityPopulationFields[0].Relation));
-        Assert.Null(orders.EntityPopulationFields[0].Filter);
+        Assert.Null(orders.EntityPopulationFields[0].Expression);
 
         Assert.Equal(
             ("open-orders", "Open Orders", "sales-orders"),
             (customers.EntityPopulationFields[1].Id, customers.EntityPopulationFields[1].Name, customers.EntityPopulationFields[1].Target));
-        Assert.NotNull(customers.EntityPopulationFields[1].Filter);
+        Assert.Null(customers.EntityPopulationFields[1].Relation);
+        Assert.NotNull(customers.EntityPopulationFields[1].Expression);
 
         Assert.Equal(["open", "shipped"], withAll.PopulationSegmentFields[0].Values);
         Assert.Null(withAll.PopulationSegmentFields[0].Target);
@@ -189,10 +199,12 @@ public sealed class SemanticDocumentTests
     }
 
     [Fact]
-    public void AFieldThatLeadsToAllTheEntitiesIsWrittenWithNoFilter()
+    public void AFieldThatLeadsToManyIsWrittenWithItsOneSource()
     {
         var text = SemanticDocument.Write(Customers);
 
+        // The other side of a relation field says the relation field, and one an expression works out says the
+        // expression: the entities it takes, and the condition it takes them by.
         Assert.Contains(
             """
               "entityPopulationFields": [
@@ -205,12 +217,22 @@ public sealed class SemanticDocumentTests
                   "id": "open-orders",
                   "name": "Open Orders",
                   "target": "sales-orders",
-                  "relation": "customer",
-                  "filter": {
-                    "piece": "function",
-                    "function": "equals",
+                  "expression": {
+                    "piece": "operation",
+                    "operation": "where",
+                    "receiver": {
+                      "piece": "field",
+                      "path": [
+                        "orders"
+                      ]
+                    },
+                    "arguments": [
+                      {
+                        "piece": "function",
+                        "function": "equals",
             """,
             text);
+        Assert.DoesNotContain("filter", text);
     }
 
     [Fact]
@@ -224,14 +246,242 @@ public sealed class SemanticDocumentTests
         Assert.Contains("\"piece\": \"field\"", text);
         Assert.Contains("\"piece\": \"value\"", text);
 
-        var filter = Assert.IsType<FunctionExpression>(customers.EntityPopulationFields[1].Filter);
-        Assert.Equal("equals", filter.Function);
-        Assert.Equal(["status"], Assert.IsType<FieldExpression>(filter.Arguments[0]).Path);
-        var open = Assert.IsType<ValueExpression>(filter.Arguments[1]);
+        Assert.Contains("\"piece\": \"operation\"", text);
+        var taken = Assert.IsType<OperationExpression>(customers.EntityPopulationFields[1].Expression);
+        Assert.Equal("where", taken.Operation);
+        Assert.Equal(["orders"], Assert.IsType<FieldExpression>(taken.Receiver).Path);
+        var condition = Assert.IsType<FunctionExpression>(Assert.Single(taken.Arguments));
+        Assert.Equal("equals", condition.Function);
+        Assert.Equal(["status"], Assert.IsType<FieldExpression>(condition.Arguments[0]).Path);
+        var open = Assert.IsType<ValueExpression>(condition.Arguments[1]);
         Assert.Equal((ValueKind.Text, "open"), (open.Kind, open.Text));
-        var total = Assert.IsType<FunctionExpression>(withAll.PopulationAttributeFields[0].Expression);
+        var total = Assert.IsType<OperationExpression>(withAll.PopulationAttributeFields[0].Expression);
+        Assert.IsType<MembersExpression>(total.Receiver);
+        Assert.Contains("\"piece\": \"members\"", SemanticDocument.Write(SalesOrdersWithAll));
         Assert.Equal("sum", Assert.IsType<FunctionExpression>(total.Arguments[0]).Function);
         Assert.IsType<FieldExpression>(withAll.PopulationSegmentFields[1].Expression);
+    }
+
+    [Fact]
+    public void TheMembersAtHandAndWhatIsDoneWithManyEntitiesAreWrittenAsPiecesOfTheirOwn()
+    {
+        // The open orders among the members at hand, and how many of them there are.
+        var orders = SalesOrders with
+        {
+            PopulationSubsetFields =
+            [
+                new()
+                {
+                    Id = "open-orders",
+                    Name = "Open Orders",
+                    Target = "sales-orders",
+                    Expression = new OperationExpression
+                    {
+                        Operation = "where",
+                        Receiver = new MembersExpression(),
+                        Arguments = [new FieldExpression { Path = ["is-open"] }],
+                    },
+                },
+            ],
+            PopulationAttributeFields =
+            [
+                new()
+                {
+                    Id = "open-count",
+                    Kind = ValueKind.Integer,
+                    Expression = new OperationExpression
+                    {
+                        Operation = "count",
+                        Receiver = new FieldExpression { Receiver = new MembersExpression(), Path = ["open-orders"] },
+                    },
+                },
+            ],
+        };
+
+        var text = SemanticDocument.Write(orders);
+
+        // The subsets stand between the segments and the attributes, each with the population it holds entities of.
+        Assert.Contains(
+            """
+              "populationSegmentFields": [],
+              "populationSubsetFields": [
+                {
+                  "id": "open-orders",
+                  "name": "Open Orders",
+                  "target": "sales-orders",
+                  "expression": {
+                    "piece": "operation",
+                    "operation": "where",
+                    "receiver": {
+                      "piece": "members"
+                    },
+                    "arguments": [
+                      {
+                        "piece": "field",
+                        "path": [
+                          "is-open"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "populationAttributeFields": [
+                {
+                  "id": "open-count",
+                  "kind": "integer",
+                  "forms": [],
+                  "expression": {
+                    "piece": "operation",
+                    "operation": "count",
+                    "receiver": {
+                      "piece": "field",
+                      "receiver": {
+                        "piece": "members"
+                      },
+                      "path": [
+                        "open-orders"
+                      ]
+                    },
+                    "arguments": []
+                  }
+                }
+              ]
+            }
+            """,
+            text);
+
+        // Reading gives the same definition back, from the trees and from the lines a person writes.
+        var read = SemanticDocument.ReadPopulation(text);
+        Assert.Equal(text, SemanticDocument.Write(read));
+        var subset = Assert.Single(read.PopulationSubsetFields);
+        Assert.Equal(("open-orders", "Open Orders", "sales-orders"), (subset.Id, subset.Label, subset.Target));
+        Assert.IsType<MembersExpression>(Assert.IsType<OperationExpression>(subset.Expression).Receiver);
+
+        var forReading = SemanticDocument.WriteForReading(orders);
+        Assert.Contains("\"expression\": \"members().where(is-open)\"", forReading);
+        Assert.Contains("\"expression\": \"members().open-orders.count()\"", forReading);
+        Assert.Equal(text, SemanticDocument.Write(SemanticDocument.ReadPopulation(forReading)));
+    }
+
+    [Fact]
+    public void AFieldThatLeadsToManyIsWrittenWithItsOneSourceARelationFieldOrAnExpression()
+    {
+        var customers = Customers with
+        {
+            EntityPopulationFields =
+            [
+                new() { Id = "orders", Target = "sales-orders", Relation = "customer" },
+                new() { Id = "open-orders", Target = "sales-orders", Expression = new FieldExpression { Path = ["orders", "open-orders"] } },
+            ],
+        };
+
+        var text = SemanticDocument.Write(customers);
+
+        // One names the relation field that leads back and the other the expression that works it out, and neither says both.
+        Assert.Contains(
+            """
+              "entityPopulationFields": [
+                {
+                  "id": "orders",
+                  "target": "sales-orders",
+                  "relation": "customer"
+                },
+                {
+                  "id": "open-orders",
+                  "target": "sales-orders",
+                  "expression": {
+                    "piece": "field",
+                    "path": [
+                      "orders",
+                      "open-orders"
+                    ]
+                  }
+                }
+              ],
+            """,
+            text);
+        var read = SemanticDocument.ReadPopulation(text);
+        Assert.Equal(text, SemanticDocument.Write(read));
+        Assert.Null(read.EntityPopulationFields[1].Relation);
+        Assert.Equal(["orders", "open-orders"], Assert.IsType<FieldExpression>(read.EntityPopulationFields[1].Expression).Path);
+        Assert.Contains("\"expression\": \"orders.open-orders\"", SemanticDocument.WriteForReading(customers));
+
+        // A text that names neither is a population as far as reading tells, and is refused by its own check.
+        var neither = SemanticDocument.ReadPopulation(
+            """
+            {
+              "singularId": "customer", "pluralId": "customers", "keyFields": ["customer-number"],
+              "entityAttributeFields": [{ "id": "customer-number", "kind": "text" }],
+              "entityPopulationFields": [{ "id": "orders", "target": "sales-orders" }]
+            }
+            """);
+        Assert.Equal(
+            "Field 'orders' of entity 'customer' must say where the entities it leads to come from: either the relation field " +
+            "that leads back to it or an expression, and not both.",
+            Assert.Throws<ArgumentException>(neither.Check).Message);
+    }
+
+    [Fact]
+    public void APopulationThatStatesNoSubsetIsWrittenAsItWasBeforeThereWereAny()
+    {
+        // The text of a definition is what its history and the mark of every page read from it are made of.
+        Assert.DoesNotContain("populationSubsetFields", SemanticDocument.Write(SalesOrdersWithAll));
+        Assert.DoesNotContain("populationSubsetFields", SemanticDocument.WriteForReading(SalesOrdersWithAll));
+        Assert.Empty(SemanticDocument.ReadPopulation(SemanticDocument.Write(SalesOrdersWithAll)).PopulationSubsetFields);
+
+        // A text that states the list with nothing in it says the same.
+        var stated = SemanticDocument.ReadPopulation(
+            """{ "singularId": "call", "pluralId": "calls", "keyFields": ["id"], "populationSubsetFields": [] }""");
+        Assert.Empty(stated.PopulationSubsetFields);
+        Assert.DoesNotContain("populationSubsetFields", SemanticDocument.Write(stated));
+    }
+
+    [Fact]
+    public void WhereAPieceWasReadInALineOfTextIsNoPartOfTheDefinition()
+    {
+        var typed = SemanticDocument.ReadPopulation(
+            """
+            {
+              "singularId": "call", "pluralId": "calls", "keyFields": ["id"],
+              "populationAttributeFields": [{ "id": "n", "kind": "integer", "expression": "members().count()" }]
+            }
+            """);
+
+        // The piece knows where it stood in the line, and what is saved does not say it.
+        Assert.Equal(new ExpressionSpan(10, 7), typed.PopulationAttributeFields[0].Expression!.At);
+        Assert.DoesNotContain("\"at\"", SemanticDocument.Write(typed));
+
+        // A text that says a place is not what a definition is written as.
+        var refusal = Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
+            """
+            {
+              "singularId": "call", "pluralId": "calls", "keyFields": ["id"],
+              "populationAttributeFields": [{ "id": "n", "kind": "integer", "expression": { "piece": "members", "at": { "start": 0, "length": 9 } } }]
+            }
+            """));
+        Assert.StartsWith("The text is not a population.", refusal.Message);
+    }
+
+    [Fact]
+    public void ASubsetOrAnOperationThatLeavesOutWhatItMustSayIsRefusedAsItIsRead()
+    {
+        static string Refusal(string fields) => Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
+            $$"""{ "singularId": "call", "pluralId": "calls", "keyFields": ["id"], {{fields}} }""")).Message;
+
+        // A subset says which entities it holds, and an operation what it is done with.
+        Assert.StartsWith(
+            "The text is not a population.",
+            Refusal(""" "populationSubsetFields": [{ "id": "hot", "target": "calls" }] """));
+        Assert.StartsWith(
+            "The text is not a population.",
+            Refusal(""" "populationSubsetFields": [{ "id": "hot", "expression": "members().where(is-hot)" }] """));
+        Assert.StartsWith(
+            "The text is not a population.",
+            Refusal(""" "populationSubsetFields": [{ "id": "hot", "target": "calls", "expression": { "piece": "operation", "operation": "where" } }] """));
+        Assert.StartsWith(
+            "The text is not a population.",
+            Refusal(""" "populationSubsetFields": [{ "id": "hot", "target": "calls", "expression": { "piece": "where" } }] """));
     }
 
     [Fact]
@@ -305,13 +555,13 @@ public sealed class SemanticDocumentTests
         Assert.StartsWith("The text is not a population.", Refusal("{" + ids + """, "keyFields": [], "entityAttributeFields": [{ "id": "a", "kind": 0 }] }"""));
         SemanticDocument.ReadPopulation("{" + ids + """, "keyFields": [] }""");
 
-        // An expression is made of the three kinds of piece, and of nothing else.
+        // An expression is made of its kinds of piece, and of nothing else.
         Assert.StartsWith(
             "The text is not a population.",
             Refusal(
                 "{" + ids + """
                   , "keyFields": [],
-                  "entityPopulationFields": [{ "id": "open-orders", "target": "sales-orders", "relation": "customer", "filter": { "piece": "sql", "text": "1 = 1" } }]
+                  "entityPopulationFields": [{ "id": "open-orders", "target": "sales-orders", "expression": { "piece": "sql", "text": "1 = 1" } }]
                 }
                 """));
     }
@@ -344,9 +594,9 @@ public sealed class SemanticDocumentTests
         var forReading = SemanticDocument.WriteForReading(Customers);
         var ofAllForReading = SemanticDocument.WriteForReading(SalesOrdersWithAll);
 
-        Assert.Contains("      \"filter\": \"equals(status, \\\"open\\\")\"", forReading);
+        Assert.Contains("      \"expression\": \"orders.where(equals(status, \\\"open\\\"))\"", forReading);
         Assert.Contains("      \"expression\": \"customer\"", ofAllForReading);
-        Assert.Contains("      \"expression\": \"sum(sum(amounts))\"", ofAllForReading);
+        Assert.Contains("      \"expression\": \"members().sum(sum(amounts))\"", ofAllForReading);
         Assert.DoesNotContain("piece", forReading);
         Assert.DoesNotContain("piece", ofAllForReading);
 
@@ -360,27 +610,27 @@ public sealed class SemanticDocumentTests
             """
             {
               "singularId": "customer", "pluralId": "customers", "keyFields": ["customer-number"],
-              "entityPopulationFields": [{ "id": "open-orders", "target": "sales-orders", "relation": "customer", "filter": "equals(status, \"open\")" }],
-              "populationAttributeFields": [{ "id": "customers", "kind": "integer", "expression": { "piece": "function", "function": "count" } }]
+              "entityPopulationFields": [{ "id": "open-orders", "target": "sales-orders", "expression": "orders.where(equals(status, \"open\"))" }],
+              "populationAttributeFields": [{ "id": "customers", "kind": "integer", "expression": { "piece": "operation", "operation": "count", "receiver": { "piece": "members" } } }]
             }
             """);
-        Assert.Equal("equals", Assert.IsType<FunctionExpression>(mixed.EntityPopulationFields[0].Filter).Function);
-        Assert.Equal("count", Assert.IsType<FunctionExpression>(mixed.PopulationAttributeFields[0].Expression).Function);
+        Assert.Equal("where", Assert.IsType<OperationExpression>(mixed.EntityPopulationFields[0].Expression).Operation);
+        Assert.Equal("count", Assert.IsType<OperationExpression>(mixed.PopulationAttributeFields[0].Expression).Operation);
     }
 
     [Fact]
     public void ALineThatIsNoExpressionIsRefusedInItsOwnWords()
     {
-        var refusal = Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
+        var refusal = Assert.Throws<ExpressionException>(() => SemanticDocument.ReadPopulation(
             """
             {
               "singularId": "customer", "pluralId": "customers", "keyFields": ["customer-number"],
-              "entityPopulationFields": [{ "id": "open-orders", "target": "sales-orders", "relation": "customer", "filter": "equals(status, " }]
+              "entityPopulationFields": [{ "id": "open-orders", "target": "sales-orders", "expression": "orders.where(equals(status, " }]
             }
             """));
 
         Assert.Equal(
-            "'equals(status, ' is not an expression. A field, a value or a function is missing at the end. (At character 16.)",
+            "'orders.where(equals(status, ' is not an expression. A field, a value or a function is missing at the end. (At character 29.)",
             refusal.Message);
     }
 
@@ -498,6 +748,38 @@ public sealed class SemanticDocumentTests
     }
 
     [Fact]
+    public void WhatWasKeptIsWrittenForReadingAsItWasWrittenAlsoWhereAPopulationIsNoLongerWrittenThatWay()
+    {
+        // A population as an earlier version kept it: a field that leads to some orders by a filter beside its relation
+        // field, a total that does not say whose members it is of, and a piece nothing reads.
+        const string kept =
+            """
+            {"singularId":"customer","pluralId":"customers","keyFields":["id"],
+             "entityPopulationFields":[{"id":"open-orders","target":"orders","relation":"customer","filter":{"piece":"function","function":"equals","arguments":[{"piece":"field","path":["status"]},{"piece":"value","kind":"text","text":"open"}]}}],
+             "populationAttributeFields":[{"id":"n","kind":"integer","expression":{"piece":"function","function":"count","arguments":[]}},{"id":"odd","kind":"integer","expression":{"piece":"no-such-piece"}}]}
+            """;
+
+        var read = JsonNode.Parse(SemanticDocument.WriteAsKeptForReading(kept))!;
+
+        // Every word of it stays, and each expression is the line it was.
+        Assert.Equal(["singularId", "pluralId", "keyFields", "entityPopulationFields", "populationAttributeFields"], read.AsObject().Select(pair => pair.Key));
+        var open = read["entityPopulationFields"]![0]!;
+        Assert.Equal(("customer", "equals(status, \"open\")"), (open["relation"]!.GetValue<string>(), open["filter"]!.GetValue<string>()));
+        Assert.Equal("count()", read["populationAttributeFields"]![0]!["expression"]!.GetValue<string>());
+
+        // What reads as no expression stays as it was kept.
+        Assert.Equal("no-such-piece", read["populationAttributeFields"]![1]!["expression"]!["piece"]!.GetValue<string>());
+
+        // Nothing of it is read as a population: that is refused, with what the field is written as now.
+        Assert.StartsWith(
+            "Field 'open-orders' of population 'customers' has a filter, which a field that leads to many no longer takes",
+            Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(kept)).Message);
+        Assert.StartsWith(
+            "The text is not what was kept of a population.",
+            Assert.Throws<ArgumentException>(() => SemanticDocument.WriteAsKeptForReading("{")).Message);
+    }
+
+    [Fact]
     public void TheExpressionsOfWhatIsSaidOfAllAreWrittenAsLinesForAPersonAndReadFromEither()
     {
         var calls = CallFixture.Calls;
@@ -505,28 +787,32 @@ public sealed class SemanticDocumentTests
         var forReading = SemanticDocument.WriteForReading(calls);
 
         Assert.Contains("\"expression\": \"person.country\"", forReading);
-        Assert.Contains("\"expression\": \"count()\"", forReading);
-        Assert.Contains("\"expression\": \"average(duration)\"", forReading);
+        Assert.Contains("\"expression\": \"members().count()\"", forReading);
+        Assert.Contains("\"expression\": \"members().average(duration)\"", forReading);
         Assert.DoesNotContain("piece", forReading);
 
         // What is read from the lines is the same population, and is saved as the trees.
         Assert.Equal(SemanticDocument.Write(calls), SemanticDocument.Write(SemanticDocument.ReadPopulation(forReading)));
-        Assert.Contains("\"piece\": \"function\"", SemanticDocument.Write(calls));
+        Assert.Contains("\"piece\": \"operation\"", SemanticDocument.Write(calls));
+        Assert.Contains("\"piece\": \"members\"", SemanticDocument.Write(calls));
 
         var typed = SemanticDocument.ReadPopulation(
             """
             {
               "singularId": "call", "pluralId": "calls", "keyFields": ["id"],
               "populationSegmentFields": [{ "id": "status", "kind": "text", "expression": "status" }],
-              "populationAttributeFields": [{ "id": "longest", "kind": "number", "expression": { "piece": "function", "function": "maximum", "arguments": [{ "piece": "field", "path": ["duration"] }] } }]
+              "populationAttributeFields": [{ "id": "longest", "kind": "number", "expression": { "piece": "operation", "operation": "maximum", "receiver": { "piece": "members" }, "arguments": [{ "piece": "field", "path": ["duration"] }] } }]
             }
             """);
         Assert.Equal(["status"], Assert.IsType<FieldExpression>(typed.PopulationSegmentFields[0].Expression).Path);
-        Assert.Equal("maximum", Assert.IsType<FunctionExpression>(typed.PopulationAttributeFields[0].Expression).Function);
+        var longest = Assert.IsType<OperationExpression>(typed.PopulationAttributeFields[0].Expression);
+        Assert.Equal("maximum", longest.Operation);
+        Assert.IsType<MembersExpression>(longest.Receiver);
+        Assert.Equal(["duration"], Assert.IsType<FieldExpression>(Assert.Single(longest.Arguments)).Path);
         Assert.Equal(
-            "'count(' is not an expression. A field, a value or a function is missing at the end. (At character 7.)",
-            Assert.Throws<ArgumentException>(() => SemanticDocument.ReadPopulation(
-                """{ "singularId": "call", "pluralId": "calls", "keyFields": ["id"], "populationAttributeFields": [{ "id": "n", "kind": "integer", "expression": "count(" }] }""")).Message);
+            "'members().count(' is not an expression. A field, a value or a function is missing at the end. (At character 17.)",
+            Assert.Throws<ExpressionException>(() => SemanticDocument.ReadPopulation(
+                """{ "singularId": "call", "pluralId": "calls", "keyFields": ["id"], "populationAttributeFields": [{ "id": "n", "kind": "integer", "expression": "members().count(" }] }""")).Message);
     }
 
     [Fact]

@@ -12,7 +12,7 @@ import {
 import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { PlusIcon } from '../../components/icons'
 import { counted } from './files'
-import { NewDataSourceDialog } from './NewDataSourceDialog'
+import { NewFileSourceDialog } from './NewFileSourceDialog'
 
 /** The connection to a directory that the address names. Opening another starts this view afresh. */
 export function DirectoryConnectionDetail() {
@@ -44,23 +44,19 @@ function Detail({ id }: { id: string }) {
 }
 
 /**
- * A connection to a directory as someone who registers sources needs it: which directory it
- * goes to, whether the host can read it, and the directories in it, each of which can become
- * a source. It is not changed or deleted from here: a connection is managed under Connections,
- * at the top of the list.
+ * A connection to a directory as someone who makes sources needs it: which directory it goes
+ * to, whether the host can read it, and the sources that read files of it, with the way to
+ * make another. It is not changed or deleted from here: a connection is managed under
+ * Connections, at the top of the list.
  */
 function Loaded({ connection }: { connection: DirectoryConnection }) {
   const navigate = useNavigate()
-
-  // The directory a new source is being made for, or null when none is. Empty text is the connection's own.
-  const [addingSource, setAddingSource] = useState<string | null>(null)
+  const [addingSource, setAddingSource] = useState(false)
 
   const allSources = useQuery({ queryKey: dataSourceKeys.all, queryFn: listDataSources })
   const sources = (allSources.data ?? []).filter(
     (source) => source.type === 'Directory' && source.connectionId === connection.id,
   )
-  const sourceOf = (directory: string) =>
-    sources.find((source) => (source.directory ?? '').toLowerCase() === directory.toLowerCase())
 
   // Whether the directory can be read is looked at afresh each time the connection is opened.
   const state = useQuery({
@@ -68,15 +64,6 @@ function Loaded({ connection }: { connection: DirectoryConnection }) {
     queryFn: () => getDirectoryConnectionState(connection.id),
     staleTime: 0,
   })
-
-  // The connection's own directory first, then those in it, then the directories of sources that are deeper or gone.
-  const inIt = state.data?.reached ? state.data.directories : []
-  const listed = new Set(['', ...inIt.map((directory) => directory.toLowerCase())])
-  const directories = [
-    '',
-    ...inIt,
-    ...sources.map((source) => source.directory ?? '').filter((directory) => !listed.has(directory.toLowerCase())),
-  ]
 
   return (
     <div className="detail">
@@ -132,51 +119,44 @@ function Loaded({ connection }: { connection: DirectoryConnection }) {
 
         <div className="panel connection-card">
           <header className="connection-card-header">
-            <h3>Directories that can be sources</h3>
+            <h3>Sources that read its files</h3>
+            <button type="button" className="button small for-change" onClick={() => setAddingSource(true)}>
+              <PlusIcon />
+              New source of files
+            </button>
           </header>
-          <ul className="database-list">
-            {directories.map((directory) => {
-              const source = sourceOf(directory)
-              return (
-                <li key={directory}>
-                  <span className={directory === '' ? undefined : 'mono'}>{directoryText(directory)}</span>
+          {allSources.isPending ? (
+            <Loading label="Looking for its sources…" />
+          ) : sources.length === 0 ? (
+            <p className="muted">No source reads files of this directory yet.</p>
+          ) : (
+            <ul className="database-list">
+              {sources.map((source) => (
+                <li key={source.id}>
+                  <Link className="mono" to={`/data-sources/sources/${encodeURIComponent(source.id)}`}>
+                    {source.id}
+                  </Link>
                   <span className="muted">
-                    {allSources.isPending ? (
-                      'Looking for its source…'
-                    ) : source === undefined ? (
-                      'No source yet'
-                    ) : (
-                      <Link className="mono" to={`/data-sources/sources/${encodeURIComponent(source.id)}`}>
-                        {source.id}
-                      </Link>
-                    )}
+                    in <span className={source.directory === '' ? undefined : 'mono'}>{directoryText(source.directory)}</span>
                   </span>
-                  {allSources.data && source === undefined && (
-                    <button type="button" className="button small for-change" onClick={() => setAddingSource(directory)}>
-                      <PlusIcon />
-                      Add as source
-                    </button>
-                  )}
                 </li>
-              )
-            })}
-          </ul>
+              ))}
+            </ul>
+          )}
           <p className="muted">
-            Each of these can become a source once. The files in it are then registered as datasets of that source,
-            and their rows copied into tables the warehouse keeps when a dataset is loaded. Only the files in a
-            directory itself are its files, not those in directories under it.
+            A source of files is one feed: the files of one directory that a pattern takes, read into one table. This
+            directory, and each directory in it, can be read by as many sources as it holds kinds of file. Only the
+            files in a directory itself are looked at, not those in directories under it.
           </p>
         </div>
       </div>
 
-      {addingSource !== null && (
-        <NewDataSourceDialog
+      {addingSource && (
+        <NewFileSourceDialog
           connectionId={connection.id}
-          isDirectory
-          directory={addingSource}
-          onClose={() => setAddingSource(null)}
+          onClose={() => setAddingSource(false)}
           onCreated={(id) => {
-            setAddingSource(null)
+            setAddingSource(false)
             navigate(`/data-sources/sources/${encodeURIComponent(id)}`)
           }}
         />

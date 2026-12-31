@@ -25,6 +25,8 @@
     <Compile Include="..\AbcDw.Core.Tests\Semantic\CallFixture.cs" Link="Semantic\CallFixture.cs" />
     <!-- The models the core's tests of queries are asked of, and the queries and rows they keep as files. -->
     <Compile Include="..\AbcDw.Core.Tests\Semantic\Query\QueryFixtures.cs" Link="Semantic\QueryFixtures.cs" />
+    <!-- The customers, orders, and tickets whose open orders are said once, which the core's and the engines' tests are written over. -->
+    <Compile Include="..\AbcDw.Core.Tests\Semantic\OpenOrderFixture.cs" Link="Semantic\OpenOrderFixture.cs" />
   </ItemGroup>
 
   <ItemGroup>

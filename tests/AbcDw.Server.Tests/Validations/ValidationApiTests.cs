@@ -51,8 +51,8 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
         try
         {
             await new AbcDwDatabase(own.Sql).SetUpAsync();
-            var sources = new DataSourceController(own.Sql);
-            await sources.CreateAsync(new DataSource { Id = "erp" });
+            var databases = new DatabaseSourceController(own.Sql);
+            await databases.CreateAsync(new DataSource { Id = "erp" });
             var orders = new SqlObjectName("landed", "orders");
             await own.Sql.ExecuteAsync(new CreateSchemaCommand(orders.Schema));
             await own.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
@@ -68,7 +68,7 @@ public sealed class ValidationApiTests(ApiFixture api) : ApiTests(api)
             }));
             object?[][] rows = [[1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null]];
             await own.Sql.ExecuteAsync(new InsertRowsCommand(orders, OrderColumns, rows));
-            await sources.RegisterAsync("erp", "orders", orders, OrderColumns);
+            await databases.RegisterAsync("erp", "orders", orders, OrderColumns);
             await ReadAsync(
                 await own.Client.PostAsJsonAsync("/api/transformations", new
                 {

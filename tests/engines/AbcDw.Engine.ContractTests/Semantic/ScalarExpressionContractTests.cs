@@ -139,24 +139,24 @@ public abstract class ScalarExpressionContractTests(SqlEngineFixture engine) : S
         ],
         PopulationAttributeFields =
         [
-            new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "total-gross", Kind = ValueKind.Number, Expression = Apply("sum", Field("gross-amount")) },
-            new() { Id = "total-discount", Kind = ValueKind.Number, Expression = Apply("sum", Field("discount-amount")) },
-            new() { Id = "total-net", Kind = ValueKind.Number, Expression = Apply("sum", Field("net-amount")) },
-            new() { Id = "average-gross", Kind = ValueKind.Number, Expression = Apply("average", Field("gross-amount")) },
-            new() { Id = "largest-gross", Kind = ValueKind.Number, Expression = Apply("maximum", Field("gross-amount")) },
-            new() { Id = "total-pieces", Kind = ValueKind.Integer, Expression = Apply("sum", Field("pieces")) },
-            new() { Id = "total-at-list", Kind = ValueKind.Number, Expression = Apply("sum", Field("list-amount")) },
-            new() { Id = "average-per-piece", Kind = ValueKind.Number, Expression = Apply("average", Field("per-piece")) },
+            new() { Id = "line-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+            new() { Id = "total-gross", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("gross-amount")) },
+            new() { Id = "total-discount", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("discount-amount")) },
+            new() { Id = "total-net", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("net-amount")) },
+            new() { Id = "average-gross", Kind = ValueKind.Number, Expression = CallFixture.Members("average", Field("gross-amount")) },
+            new() { Id = "largest-gross", Kind = ValueKind.Number, Expression = CallFixture.Members("maximum", Field("gross-amount")) },
+            new() { Id = "total-pieces", Kind = ValueKind.Integer, Expression = CallFixture.Members("sum", Field("pieces")) },
+            new() { Id = "total-at-list", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("list-amount")) },
+            new() { Id = "average-per-piece", Kind = ValueKind.Number, Expression = CallFixture.Members("average", Field("per-piece")) },
 
             // What is said by what else is said comes first, though it reads what follows: nothing depends on the order here either.
             Said("with-tax", ValueKind.Number, Apply("multiply", Field("kept"), CallFixture.Value(ValueKind.Number, "1.2"))),
             Said("is-mostly-discounted", ValueKind.Boolean, Apply("greater-than", Field("discount-share"), CallFixture.Value(ValueKind.Number, "0.15"))),
-            Said("kept", ValueKind.Number, Apply("subtract", Apply("sum", Field("gross-amount")), Apply("sum", Field("discount-amount")))),
+            Said("kept", ValueKind.Number, Apply("subtract", CallFixture.Members("sum", Field("gross-amount")), CallFixture.Members("sum", Field("discount-amount")))),
             Said("discount-share", ValueKind.Number, Apply("divide", Field("total-discount"), Field("total-gross"))),
             Said("average-line", ValueKind.Number, Apply("divide", Field("total-gross"), Field("line-count"))),
             Said("pieces-and-lines", ValueKind.Integer, Apply("add", Field("total-pieces"), Field("line-count"))),
-            Said("spread", ValueKind.Number, Apply("subtract", Apply("maximum", Field("gross-amount")), Apply("minimum", Field("gross-amount")))),
+            Said("spread", ValueKind.Number, Apply("subtract", CallFixture.Members("maximum", Field("gross-amount")), CallFixture.Members("minimum", Field("gross-amount")))),
         ],
     };
 
@@ -175,8 +175,8 @@ public abstract class ScalarExpressionContractTests(SqlEngineFixture engine) : S
         PluralName = "Tickets",
         PopulationAttributeFields =
         [
-            Said("ticket-count", ValueKind.Integer, Apply("count")),
-            Said("total-hours", ValueKind.Number, Apply("sum", Field("hours"))),
+            Said("ticket-count", ValueKind.Integer, CallFixture.Members("count")),
+            Said("total-hours", ValueKind.Number, CallFixture.Members("sum", Field("hours"))),
         ],
     };
 
@@ -210,19 +210,19 @@ public abstract class ScalarExpressionContractTests(SqlEngineFixture engine) : S
         EntityPopulationFields =
         [
             new() { Id = "lines", Target = "lines", Relation = "order" },
-            new() { Id = "discounted-lines", Target = "lines", Relation = "order", Filter = Field("is-discounted") },
-            new() { Id = "large-lines", Target = "lines", Relation = "order", Filter = Apply("greater-than", Field("gross-amount"), Whole("100")) },
+            new() { Id = "discounted-lines", Target = "lines", Expression = CallFixture.Where("lines", Field("is-discounted")) },
+            new() { Id = "large-lines", Target = "lines", Expression = CallFixture.Where("lines", Apply("greater-than", Field("gross-amount"), Whole("100"))) },
         ],
         KeyFields = ["id"],
         PluralName = "Orders",
         PopulationAttributeFields =
         [
-            new() { Id = "order-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "total-gross", Kind = ValueKind.Number, Expression = Apply("sum", Field("gross")) },
-            new() { Id = "total-net", Kind = ValueKind.Number, Expression = Apply("sum", Field("net")) },
+            new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+            new() { Id = "total-gross", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("gross")) },
+            new() { Id = "total-net", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("net")) },
             Said("average-net", ValueKind.Number, Apply("divide", Field("total-net"), Field("order-count"))),
             Said("taken-off", ValueKind.Number, Apply("subtract", Field("total-gross"), Field("total-net"))),
-            Said("total-kept", ValueKind.Number, Apply("sum", Field("kept"))),
+            Said("total-kept", ValueKind.Number, CallFixture.Members("sum", Field("kept"))),
             Said("kept-share", ValueKind.Number, Apply("divide", Field("total-kept"), Field("total-gross"))),
         ],
     };
@@ -259,7 +259,7 @@ public abstract class ScalarExpressionContractTests(SqlEngineFixture engine) : S
         EntityPopulationFields =
         [
             new() { Id = "orders", Target = "orders", Relation = "customer" },
-            new() { Id = "cut-orders", Target = "orders", Relation = "customer", Filter = Field("is-cut") },
+            new() { Id = "cut-orders", Target = "orders", Expression = CallFixture.Where("orders", Field("is-cut")) },
             new() { Id = "tickets", Target = "tickets", Relation = "customer" },
         ],
         KeyFields = ["id"],
@@ -267,11 +267,11 @@ public abstract class ScalarExpressionContractTests(SqlEngineFixture engine) : S
         PopulationSegmentFields = [new() { Id = "is-cut-much", Kind = ValueKind.Boolean, Expression = Field("is-cut-much") }],
         PopulationAttributeFields =
         [
-            new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "total-net", Kind = ValueKind.Number, Expression = Apply("sum", Field("net")) },
-            new() { Id = "total-discount", Kind = ValueKind.Number, Expression = Apply("sum", Field("discount")) },
-            Said("overall-net-an-hour", ValueKind.Number, Apply("divide", Field("total-net"), Apply("sum", Field("tickets", "total-hours")))),
-            Said("orders-a-customer", ValueKind.Number, Apply("divide", Apply("sum", Field("order-count")), Field("customer-count"))),
+            new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+            new() { Id = "total-net", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("net")) },
+            new() { Id = "total-discount", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", Field("discount")) },
+            Said("overall-net-an-hour", ValueKind.Number, Apply("divide", Field("total-net"), CallFixture.Members("sum", Field("tickets", "total-hours")))),
+            Said("orders-a-customer", ValueKind.Number, Apply("divide", CallFixture.Members("sum", Field("order-count")), Field("customer-count"))),
         ],
     };
 

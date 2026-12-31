@@ -45,11 +45,17 @@ public sealed class PlannedSource
 /// no order keeps its row, with a count of zero and nothing for a sum.
 /// </para>
 /// <para>
-/// The members are the entities that lead back to the row, and of those the ones the filter
-/// of the field lets in, when it has one. That is all of what settles them. A condition on
-/// the rows of the node says which rows there are, and takes no member away from any row.
-/// Two fields that lead to entities of the same population are two of these, each over its own
-/// members, also where both are read from the same relation.
+/// The members are the entities that lead back to the row, every one of them. That is all of
+/// what settles them. A condition on the rows of the node says which rows there are, and
+/// takes no member away from any row. Two fields that lead back by a relation field to
+/// entities of the same population are two of these, each over its own members, also where
+/// both are read from the same relation.
+/// </para>
+/// <para>
+/// What an expression takes of those members, by a <c>where</c>, by a subset of their
+/// population, or as a field that an expression works out from this one, is no other input:
+/// it is the same members, of which each thing that is worked out counts those that meet its
+/// own conditions (<see cref="PlannedRelatedMeasure.Conditions"/>).
 /// </para>
 /// <para>
 /// Its relation is read under names of its own, which are no names of the node's source, so
@@ -104,13 +110,6 @@ public sealed class PlannedRelated
     /// <summary>What a member names its row by: the column of the members' relation that holds the key of the row. A member that has nothing there belongs to no row.</summary>
     public required PlannedColumn Back { get; init; }
 
-    /// <summary>
-    /// The conditions a member meets to be among them, each with where it comes from: the
-    /// filter of the field, when it has one. None when the field leads to every entity that
-    /// leads back.
-    /// </summary>
-    public required IReadOnlyList<PlannedPredicate> Predicates { get; init; }
-
     /// <summary>What is worked out from the members, each once however often it is asked.</summary>
     public required IReadOnlyList<PlannedRelatedMeasure> Measures { get; init; }
 }
@@ -129,16 +128,21 @@ public sealed class PlannedRelated
 /// </remarks>
 public sealed class PlannedRelatedMeasure
 {
-    /// <summary>The ID of the attribute whose expression it is, or is a piece of: the first that asked for it.</summary>
-    public required string Attribute { get; init; }
+    /// <summary>
+    /// The ID of the attribute whose expression it is, or is a piece of: the first that asked
+    /// for it. Null where an expression does it with the members itself, as
+    /// <c>orders.count()</c> does, and no attribute of their population says it.
+    /// </summary>
+    public string? Attribute { get; init; }
 
     /// <summary>The population that declares the attribute, which is where its expression is: the population of the members.</summary>
     public required PopulationRef DeclaredBy { get; init; }
 
     /// <summary>
-    /// The aggregate as the population writes it, such as <c>sum(amount)</c>. It is what tells
-    /// one thing the members come to from another: the same aggregate is worked out once,
-    /// whichever attributes are worked out from it.
+    /// The aggregate as it is written, such as <c>sum(amount)</c>, with the conditions the
+    /// members meet to count for it, such as <c>sum(amount) where is-open</c>. It is what
+    /// tells one thing the members come to from another: the same aggregate over the same
+    /// members is worked out once, whichever attributes and fields are worked out from it.
     /// </summary>
     public required string Said { get; init; }
 
@@ -150,6 +154,16 @@ public sealed class PlannedRelatedMeasure
 
     /// <summary>What each member gives to it, as it is worked out in the members' source. Null for a count, which takes the member itself.</summary>
     public PlannedExpression? Argument { get; init; }
+
+    /// <summary>
+    /// The conditions a member meets to count for it, beyond those every member of the input
+    /// meets: what an expression took some of the members by before it made one of them, as
+    /// in <c>orders.where(is-open).count()</c> and <c>orders.open-orders.total-amount</c>.
+    /// None where it is over all of them. Each is bound in the members' own source. They are
+    /// its own: another thing worked out from the same members counts by its own, so that
+    /// all of them are read from the members once.
+    /// </summary>
+    public IReadOnlyList<PlannedPredicate> Conditions { get; init; } = [];
 
     /// <summary>The kind of value it gives.</summary>
     public required ValueKind Kind { get; init; }

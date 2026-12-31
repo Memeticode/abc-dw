@@ -8,7 +8,7 @@ namespace AbcDw.Engine.ContractTests;
 /// <summary>
 /// What is said of all the entities of a population, over the ones a row leads to, answered from a
 /// database: customers with how many orders each has and what they come to, read through the
-/// field that leads to its orders, or to those of them a filter lets in, or through a field of
+/// field that leads to its orders, or to those of them an expression takes, or through a field of
 /// the customer that is worked out as that way, and used as a value of the customer in
 /// conditions, in an order, and in a rank.
 /// </summary>
@@ -44,13 +44,19 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
 
     private static FunctionExpression Apply(string function, params Expression[] arguments) => CallFixture.Apply(function, arguments);
 
+    /// <summary>What is made of the members at hand: <c>members().sum(amount)</c>.</summary>
+    private static OperationExpression Members(string operation, params Expression[] arguments) => CallFixture.Members(operation, arguments);
+
+    /// <summary>Those of the entities a field leads to that a condition holds for: <c>orders.where(condition)</c>.</summary>
+    private static OperationExpression Where(string many, Expression condition) => CallFixture.Where(many, condition);
+
     // The definitions
 
     /// <summary>
     /// The customer: its spend and its purchases are what its orders come to and how many
     /// there are, and its worth what the lines of its orders come to, each worked out as the
     /// way to what all its orders say. It leads to all its orders, to its open ones, to those
-    /// of March 2026, and to the large ones, each by a filter, and to its tickets. All customers are told apart by
+    /// of March 2026, and to the large ones, each by what an expression takes of its orders, and to its tickets. All customers are told apart by
     /// the quarter their spend falls in, by how many orders they made, and by the half their
     /// worth falls in, and say what the customers spent and are worth together.
     /// </summary>
@@ -69,18 +75,19 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         EntityPopulationFields =
         [
             new() { Id = "orders", Target = "orders", Relation = "customer" },
-            new() { Id = "open-orders", Target = "orders", Relation = "customer", Filter = Apply("equals", Field("status"), Value(ValueKind.Text, "open")) },
+            new() { Id = "open-orders", Target = "orders", Expression = Where("orders", Apply("equals", Field("status"), Value(ValueKind.Text, "open"))) },
             new()
             {
                 Id = "march-orders",
                 Target = "orders",
-                Relation = "customer",
-                Filter = Apply(
-                    "and",
-                    Apply("greater-than-or-equals", Field("placed-on"), Value(ValueKind.Date, "2026-03-01")),
-                    Apply("less-than", Field("placed-on"), Value(ValueKind.Date, "2026-04-01"))),
+                Expression = Where(
+                    "orders",
+                    Apply(
+                        "and",
+                        Apply("greater-than-or-equals", Field("placed-on"), Value(ValueKind.Date, "2026-03-01")),
+                        Apply("less-than", Field("placed-on"), Value(ValueKind.Date, "2026-04-01")))),
             },
-            new() { Id = "large-orders", Target = "orders", Relation = "customer", Filter = Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1")) },
+            new() { Id = "large-orders", Target = "orders", Expression = Where("orders", Apply("greater-than", Field("line-count"), Value(ValueKind.Integer, "1"))) },
             new() { Id = "tickets", Target = "tickets", Relation = "customer" },
         ],
         KeyFields = ["id"],
@@ -93,11 +100,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         ],
         PopulationAttributeFields =
         [
-            new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "total-spend", Kind = ValueKind.Number, Expression = Apply("sum", Field("spend")) },
-            new() { Id = "average-spend", Kind = ValueKind.Number, Expression = Apply("average", Field("spend")) },
-            new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("purchases")) },
-            new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
+            new() { Id = "customer-count", Kind = ValueKind.Integer, Expression = Members("count") },
+            new() { Id = "total-spend", Kind = ValueKind.Number, Expression = Members("sum", Field("spend")) },
+            new() { Id = "average-spend", Kind = ValueKind.Number, Expression = Members("average", Field("spend")) },
+            new() { Id = "most-purchases", Kind = ValueKind.Integer, Expression = Members("maximum", Field("purchases")) },
+            new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Members("sum", Field("worth")) },
         ],
     };
 
@@ -119,11 +126,11 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = Field("status") }],
         PopulationAttributeFields =
         [
-            new() { Id = "order-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) },
-            new() { Id = "average-amount", Kind = ValueKind.Number, Expression = Apply("average", Field("amount")) },
-            new() { Id = "first-order", Kind = ValueKind.Date, Expression = Apply("minimum", Field("placed-on")) },
-            new() { Id = "last-order", Kind = ValueKind.Date, Expression = Apply("maximum", Field("placed-on")) },
+            new() { Id = "order-count", Kind = ValueKind.Integer, Expression = Members("count") },
+            new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Members("sum", Field("amount")) },
+            new() { Id = "average-amount", Kind = ValueKind.Number, Expression = Members("average", Field("amount")) },
+            new() { Id = "first-order", Kind = ValueKind.Date, Expression = Members("minimum", Field("placed-on")) },
+            new() { Id = "last-order", Kind = ValueKind.Date, Expression = Members("maximum", Field("placed-on")) },
         ],
     };
 
@@ -150,9 +157,9 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         PopulationAttributeFields =
         [
             .. OrderAlone.PopulationAttributeFields,
-            new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Apply("sum", Field("worth")) },
-            new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("line-count")) },
-            new() { Id = "average-lines", Kind = ValueKind.Number, Expression = Apply("average", Field("line-count")) },
+            new() { Id = "total-worth", Kind = ValueKind.Number, Expression = Members("sum", Field("worth")) },
+            new() { Id = "most-lines", Kind = ValueKind.Integer, Expression = Members("maximum", Field("line-count")) },
+            new() { Id = "average-lines", Kind = ValueKind.Number, Expression = Members("average", Field("line-count")) },
         ],
     };
 
@@ -171,8 +178,8 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         PluralName = "Lines",
         PopulationAttributeFields =
         [
-            new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "total-value", Kind = ValueKind.Number, Expression = Apply("sum", Field("value")) },
+            new() { Id = "line-count", Kind = ValueKind.Integer, Expression = Members("count") },
+            new() { Id = "total-value", Kind = ValueKind.Number, Expression = Members("sum", Field("value")) },
         ],
     };
 
@@ -183,17 +190,17 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
         EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
         KeyFields = ["id"],
-        PopulationAttributeFields = [new() { Id = "ticket-count", Kind = ValueKind.Integer, Expression = Apply("count") }],
+        PopulationAttributeFields = [new() { Id = "ticket-count", Kind = ValueKind.Integer, Expression = Members("count") }],
     };
 
-    /// <summary>The customer as it is meant, but for the filter that says which of its orders are the open ones.</summary>
-    private static Population CustomerWhoseOpenOrdersAre(Expression filter) => Customer with
+    /// <summary>The customer as it is meant, but for the condition that says which of its orders are the open ones.</summary>
+    private static Population CustomerWhoseOpenOrdersAre(Expression condition) => Customer with
     {
         EntityPopulationFields =
         [
             .. Customer.EntityPopulationFields.Select(field => field.Id != "open-orders"
                 ? field
-                : new EntityPopulationField { Id = field.Id, Target = field.Target, Relation = field.Relation, Filter = filter }),
+                : new EntityPopulationField { Id = field.Id, Target = field.Target, Expression = Where("orders", condition) }),
         ],
     };
 
@@ -768,7 +775,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             EntityAttributeFields = [new() { Id = "id", Kind = ValueKind.Integer }],
             EntityRelationFields = [new() { Id = "member", Target = "member" }],
             KeyFields = ["id"],
-            PopulationAttributeFields = [new() { Id = "visit-count", Kind = ValueKind.Integer, Expression = Apply("count") }],
+            PopulationAttributeFields = [new() { Id = "visit-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
         });
         await Semantic.SaveAsync(member with { EntityPopulationFields = [new() { Id = "visits", Target = "visits", Relation = "member" }] });
 
@@ -862,7 +869,7 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             PopulationAttributeFields =
             [
                 .. Order.PopulationAttributeFields.Where(attribute => attribute.Id != "total-amount"),
-                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Apply("sum", Field("share")) },
+                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = Members("sum", Field("share")) },
             ],
         }));
         Assert.StartsWith("Nothing can be worked out from itself: ", round.Message);
@@ -969,9 +976,9 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
             PopulationAttributeFields =
             [
                 .. Customer.PopulationAttributeFields,
-                new() { Id = "open-in-all", Kind = ValueKind.Integer, Expression = Apply("sum", Field("open-orders", "order-count")) },
-                new() { Id = "open-amount-in-all", Kind = ValueKind.Number, Expression = Apply("sum", Field("open-orders", "total-amount")) },
-                new() { Id = "ordered-in-all", Kind = ValueKind.Number, Expression = Apply("sum", Field("orders", "total-amount")) },
+                new() { Id = "open-in-all", Kind = ValueKind.Integer, Expression = Members("sum", Field("open-orders", "order-count")) },
+                new() { Id = "open-amount-in-all", Kind = ValueKind.Number, Expression = Members("sum", Field("open-orders", "total-amount")) },
+                new() { Id = "ordered-in-all", Kind = ValueKind.Number, Expression = Members("sum", Field("orders", "total-amount")) },
             ],
         });
         const string figures =
@@ -1222,7 +1229,8 @@ public abstract class RelatedPopulationContractTests(SqlEngineFixture engine) : 
         {
             EntityPopulationFields =
             [
-                new() { Id = "lines", Target = "lines", Relation = "order", Filter = Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1")) },
+                new() { Id = "all-lines", Target = "lines", Relation = "order" },
+                new() { Id = "lines", Target = "lines", Expression = Where("all-lines", Apply("greater-than", Field("quantity"), Value(ValueKind.Integer, "1"))) },
             ],
         });
         Assert.Equal(QueryPageFailureCode.StaleRequest, (await OpenAsync(query, "orders", [ada], version: customers.Version)).Failure?.Code);

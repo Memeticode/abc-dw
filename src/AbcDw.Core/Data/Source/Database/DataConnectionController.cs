@@ -88,7 +88,7 @@ public sealed class DataConnectionController(ISqlDbController sql)
         }
 
         // A connection to a server and one to a directory never share an ID.
-        if (await DirectoryRegistry.FindConnectionAsync(sql, connection.Id, context, cancellationToken) is not null)
+        if (await FileSourceRegistry.FindConnectionAsync(sql, connection.Id, context, cancellationToken) is not null)
         {
             throw new InvalidOperationException(
                 $"Connection '{connection.Id}' already exists, as a connection to a directory.");
@@ -153,7 +153,7 @@ public sealed class DataConnectionController(ISqlDbController sql)
         // The sources go along to the other server, where each database can be a source once.
         if (!connection.IsToSameServerAs(current))
         {
-            var there = await new DataSourceController(sql).ListOnServerAsync(connection, context, cancellationToken);
+            var there = await new DatabaseSourceController(sql).ListOnServerAsync(connection, context, cancellationToken);
             foreach (var source in sources)
             {
                 if (there.FirstOrDefault(other => other.Database == source.Database) is { } other)

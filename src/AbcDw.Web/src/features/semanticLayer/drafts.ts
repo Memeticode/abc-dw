@@ -29,7 +29,11 @@ export interface EntityFieldDraft extends FieldDraft {
   kind: ValueKind
   /** For an attribute field, the forms the values are held in, as `formsKey` writes them. */
   forms: string
-  /** For an attribute field, the formula that works it out, or empty when it is read from a column. */
+  /**
+   * For an attribute field, the formula that works it out, or empty when it is read from a
+   * column. For a population field that a formula works out, the formula that gives the
+   * entities it leads to.
+   */
   expression: string
   /** For an attribute or a relation field, whether it is part of the key. */
   isKey: boolean
@@ -45,26 +49,30 @@ export interface EntityFieldDraft extends FieldDraft {
   target: string
   /** For a population field, the relation field of the entities it leads to that leads back. */
   relation: string
-  /** For a population field, which of them it leads to, as a formula, or empty for all of them. */
-  filter: string
+  /** For a population field, whether a formula works it out, in place of a relation field that leads back. */
+  byFormula: boolean
 }
 
 /** What stands in a segment's choice of kind for an entity of a population. */
 export const anEntity = 'entity'
 
 /** The types of field a population says of all its entities together. */
-export type SaidFieldType = 'segment' | 'attribute'
+export type SaidFieldType = 'segment' | 'subset' | 'attribute'
 
-/** A field a population says of all its entities, in its form: something they are told apart by, or a value worked out over them. */
+/**
+ * A field a population says of all its entities, in its form: something they are told apart
+ * by, some of them, or a value worked out over them. It holds what any type says, of which
+ * its type reads its own part, so that a field keeps what was filled in while its type is chosen.
+ */
 export interface SaidDraft extends FieldDraft {
   type: SaidFieldType
-  /** A kind of value, or for a segment `anEntity`. */
+  /** For a segment or an attribute, a kind of value, or for a segment `anEntity`. */
   holds: ValueKind | typeof anEntity
   /** For an attribute, the forms the values are held in. */
   forms: string
   /** For a segment that tells apart by entities, the singular ID of their population. */
   target: string
-  /** What each one has for a segment, or how an attribute is worked out over them. */
+  /** What each one has for a segment, which of them a subset holds, or how an attribute is worked out over them. */
   expression: string
   /** For a segment of values, the values there are, one on each line. */
   values: string
@@ -107,7 +115,7 @@ export const blankEntityField = (): EntityFieldDraft => ({
   column: '',
   target: '',
   relation: '',
-  filter: '',
+  byFormula: false,
 })
 export const blankSaid = (): SaidDraft => ({ ...blank(), type: 'attribute', holds: 'integer', forms: '', target: '', expression: '', values: '' })
 
@@ -166,15 +174,23 @@ export function draftOfPopulation(population?: Population, mapping?: PopulationM
         ? { kind: field.kind, forms: formsKey(field.forms), expression: field.expression ?? '' }
         : field.type === 'relation'
           ? { target: field.target }
-          : { target: field.target, relation: field.relation, filter: field.filter ?? '' }),
+          : {
+              target: field.target,
+              relation: field.relation ?? '',
+              byFormula: field.expression !== undefined,
+              expression: field.expression ?? '',
+            }),
     })),
     said: saidFieldsOf(population).map((field) => ({
+      ...blankSaid(),
       ...named(field),
       type: field.type,
       expression: field.expression ?? '',
       ...(field.type === 'segment'
-        ? { holds: field.kind ?? anEntity, forms: '', target: field.target ?? '', values: field.values.join('\n') }
-        : { holds: field.kind, forms: formsKey(field.forms), target: '', values: '' }),
+        ? { holds: field.kind ?? anEntity, target: field.target ?? '', values: field.values.join('\n') }
+        : field.type === 'attribute'
+          ? { holds: field.kind, forms: formsKey(field.forms) }
+          : {}),
     })),
     keyOrder: population.keyFields,
   }
@@ -207,6 +223,7 @@ export function populationOf(draft: PopulationDraft): Population {
   const relations = of(draft.fields, 'relation')
   const populations = of(draft.fields, 'population')
   const segments = of(draft.said, 'segment')
+  const subsets = of(draft.said, 'subset')
   const values = of(draft.said, 'attribute')
   const ids = (fields: { id: string }[]) => fields.map((field) => field.id.trim())
 
@@ -231,14 +248,19 @@ export function populationOf(draft: PopulationDraft): Population {
       expression: said(field.expression),
     })),
     entityRelationFields: relations.map((field) => ({ ...saidOf(field), target: field.target })),
-    entityPopulationFields: populations.map((field) => ({
-      ...saidOf(field),
-      target: field.target,
-      relation: field.relation,
-      filter: said(field.filter),
-    })),
+    // A field that leads to many has one source: the formula that works it out, or the relation field that leads back.
+    entityPopulationFields: populations.map((field) =>
+      field.byFormula
+        ? { ...saidOf(field), target: field.target, expression: said(field.expression) }
+        : { ...saidOf(field), target: field.target, relation: field.relation },
+    ),
     entityFieldOrder: orderToSave(ids(draft.fields), ids([...attributes, ...relations, ...populations])),
     populationSegmentFields: segments.map(segmentOf),
+    // A subset holds entities of the population that says it, which it names by its plural ID. The list is left out
+    // where there is none, so that a population without subsets is written as it always was.
+    ...(subsets.length > 0
+      ? { populationSubsetFields: subsets.map((field) => ({ ...saidOf(field), target: draft.pluralId.trim(), expression: field.expression.trim() })) }
+      : {}),
     populationAttributeFields: values.map((field) => ({
       ...saidOf(field),
       // An attribute holds a kind of value: the choice of an entity is a segment's alone.
@@ -246,7 +268,7 @@ export function populationOf(draft: PopulationDraft): Population {
       forms: formsOf(field.forms),
       expression: said(field.expression),
     })),
-    populationFieldOrder: orderToSave(ids(draft.said), ids([...segments, ...values])),
+    populationFieldOrder: orderToSave(ids(draft.said), ids([...segments, ...subsets, ...values])),
   }
 }
 

@@ -69,15 +69,14 @@ export const directoryText = (directory: string | null) =>
   directory === null || directory === '' ? 'the connection\u2019s own directory' : directory
 
 /**
- * What a new source is to be. Without a connection it reads this database. With a database it
- * reads that database on the server of its connection, and with a directory it is that
- * directory under the directory of its connection, which is then a connection to one.
+ * What a new source that reads a database is to be. Without a connection it reads this
+ * database. With a database it reads that database on the server of its connection. A source
+ * of files is made otherwise, with which files it reads and how.
  */
 export interface NewDataSource {
   id: string
   connectionId?: string
   database?: string
-  directory?: string
   /** What the source is and what it holds, or null for none. */
   description?: string | null
 }

@@ -11,6 +11,26 @@ namespace AbcDw.Engine.ContractTests;
 /// </summary>
 public abstract class SqlEngineFixture : IAsyncLifetime
 {
+    /// <summary>
+    /// How long a connection of the tests waits to be let in, in seconds. A whole run keeps the
+    /// machine busy, and on a busy machine a connection is now and then accepted and then not
+    /// answered for longer than the fifteen seconds a client waits when nobody says. The test
+    /// that asked for it then failed, and where the connection was to make the database of a
+    /// class, every test of the class with it. With a minute, such a test waits and goes on.
+    /// </summary>
+    protected const int SecondsToConnect = 60;
+
+    /// <summary>The setting of a SQL Server container that says how much memory the server takes at most, in megabytes.</summary>
+    protected const string SqlServerMemoryLimit = "MSSQL_MEMORY_LIMIT_MB";
+
+    /// <summary>
+    /// The most memory a SQL Server takes that a test starts beside the server under test, in
+    /// megabytes. Left to itself a SQL Server takes up to four fifths of the memory it finds,
+    /// and more the longer it works, which a machine that runs two of them beside everything
+    /// else does not have.
+    /// </summary>
+    protected const string SecondSqlServerMegabytes = "2048";
+
     /// <summary>The controller under test.</summary>
     public abstract ISqlDbController Controller { get; }
 

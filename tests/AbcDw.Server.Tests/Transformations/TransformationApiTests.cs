@@ -21,8 +21,8 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
     private async Task<string> CreateOrdersAsync()
     {
         var source = new DataSource { Id = Unique("erp") };
-        var sources = new DataSourceController(Api.Sql);
-        await sources.CreateAsync(source);
+        var databases = new DatabaseSourceController(Api.Sql);
+        await databases.CreateAsync(source);
         var table = new SqlObjectName(Unique("landed"), "orders");
         await Api.Sql.ExecuteAsync(new CreateSchemaCommand(table.Schema));
         await Api.Sql.ExecuteAsync(new CreateTableCommand(new SqlTable
@@ -38,7 +38,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         }));
         await Api.Sql.ExecuteAsync(new InsertRowsCommand(
             table, OrderColumns, [[1L, "acme", 10.5m], [2L, "globex", 20m], [3L, "acme", null]]));
-        await sources.RegisterAsync(source.Id, "orders", table, OrderColumns);
+        await databases.RegisterAsync(source.Id, "orders", table, OrderColumns);
         return $"source_{source.Id}.orders";
     }
 
@@ -769,7 +769,8 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         // Net reads sales and refunds, and outside reads the dataset of another source and sales.
         var source = new DataSource { Id = Unique("erp") };
         var sources = new DataSourceController(Api.Sql);
-        await sources.CreateAsync(source);
+        var databases = new DatabaseSourceController(Api.Sql);
+        await databases.CreateAsync(source);
         var schema = Unique("landed");
         await Api.Sql.ExecuteAsync(new CreateSchemaCommand(schema));
         foreach (var name in new[] { "orders", "returns", "spares" })
@@ -786,7 +787,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
                 ],
                 KeyColumns = [new("order_id")],
             }));
-            await sources.RegisterAsync(source.Id, name, table, OrderColumns);
+            await databases.RegisterAsync(source.Id, name, table, OrderColumns);
         }
 
         var (other, elsewhere) = await RegisterSalesAsync();
@@ -833,7 +834,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
 
         // A source nothing reads has nothing, and one that does not exist is not found.
         var unread = new DataSource { Id = Unique("idle") };
-        await sources.CreateAsync(unread);
+        await databases.CreateAsync(unread);
         var nothing = await ReadAsync(await Client.GetAsync($"/api/transformation-graph/sources/{unread.Id}"), HttpStatusCode.OK);
         Assert.Empty(nothing["nodes"]!.AsArray());
         Assert.Empty(nothing["edges"]!.AsArray());
@@ -1305,8 +1306,8 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
         {
             // The same orders and transformation as elsewhere, in a database of this test's own.
             var source = new DataSource { Id = "erp" };
-            var sources = new DataSourceController(database);
-            await sources.CreateAsync(source);
+            var databases = new DatabaseSourceController(database);
+            await databases.CreateAsync(source);
             var orders = new SqlObjectName("landed", "orders");
             await database.ExecuteAsync(new CreateSchemaCommand(orders.Schema));
             await database.ExecuteAsync(new CreateTableCommand(new SqlTable
@@ -1321,7 +1322,7 @@ public sealed class TransformationApiTests(ApiFixture api) : ApiTests(api)
                 KeyColumns = [new("order_id")],
             }));
             await database.ExecuteAsync(new InsertRowsCommand(orders, OrderColumns, [[1L, "acme", 10.5m]]));
-            await sources.RegisterAsync(source.Id, "orders", orders, OrderColumns);
+            await databases.RegisterAsync(source.Id, "orders", orders, OrderColumns);
             await ReadAsync(
                 await host.Client.PostAsJsonAsync("/api/transformations", Sales("sales", "source_erp.orders")), HttpStatusCode.Created);
 

@@ -25,7 +25,7 @@ import { counted } from './files'
 
 /**
  * The connections to directories: which directory of the host each goes to, whether it can be
- * read, and the sources that are directories of it, with the ways to make one, to change one,
+ * read, and the sources that read files of it, with the ways to make one, to change one,
  * and to delete one. Making a connection is what lets a directory be read, so this list is the
  * list of the directories that are read. Above it stands what no connection can go to: the
  * host's own folders, and what is outside the limit of a deployment that sets one.
@@ -96,8 +96,8 @@ export function DirectoriesCard() {
         )
       ) : connections.data.length === 0 ? (
         <p className="muted">
-          There is no connection to a directory yet. One is made once for a directory, however many of the
-          directories under it become sources later.
+          There is no connection to a directory yet. One is made once for a directory, however many sources
+          later read files of it or of the directories under it.
         </p>
       ) : (
         <div className="panel">
@@ -157,7 +157,7 @@ export function DirectoriesCard() {
           }}
         >
           <p>
-            This removes the record of the connection. No source is a directory of it. The directory{' '}
+            This removes the record of the connection. No source reads files of it. The directory{' '}
             <span className="mono">{dropping.path}</span>, and every file in it, is left as it is.
           </p>
         </ConfirmChangeDialog>
@@ -168,7 +168,7 @@ export function DirectoriesCard() {
 
 interface DirectoryRowProps {
   connection: DirectoryConnection
-  /** The sources that are directories of the connection. */
+  /** The sources that read files of the connection's directory, or of one under it. */
   sources: DataSourceSummary[]
   /** Whether the sources have been read: until then a connection is not offered for deleting. */
   sourcesAreKnown: boolean
@@ -349,7 +349,7 @@ function DirectoryDialog({ connection, onClose }: DirectoryDialogProps) {
                 directory the account the host runs as can read, apart from the host's own folders. Nothing is made
                 or changed in it.
                 {connection && (
-                  <> Every source that is a directory of this connection is then the same directory under the new one.</>
+                  <> Every source on this connection then reads the directory of the same path under the new one.</>
                 )}
               </p>
             </div>

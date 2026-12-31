@@ -42,7 +42,7 @@ public sealed class SqlServerBulkInsertTests(SqlServerFixture sqlServer) : BulkI
 
 public sealed class SqlServerDirectoryConnectionTests(SqlServerFixture sqlServer) : DirectoryConnectionContractTests(sqlServer);
 
-public sealed class SqlServerFileDatasetTests(SqlServerFixture sqlServer) : FileDatasetContractTests(sqlServer);
+public sealed class SqlServerFileSourceTests(SqlServerFixture sqlServer) : FileSourceContractTests(sqlServer);
 
 public sealed class SqlServerRowKeyTests(SqlServerFixture sqlServer) : RowKeyContractTests(sqlServer);
 
@@ -180,6 +180,8 @@ public sealed class SqlServerReadTests(SqlServerFixture sqlServer) : ReadContrac
 public sealed class SqlServerRelatedPopulationTests(SqlServerFixture sqlServer) : RelatedPopulationContractTests(sqlServer);
 
 public sealed class SqlServerScalarExpressionTests(SqlServerFixture sqlServer) : ScalarExpressionContractTests(sqlServer);
+
+public sealed class SqlServerPopulationExpressionTests(SqlServerFixture sqlServer) : PopulationExpressionContractTests(sqlServer);
 
 public sealed class SqlServerSemanticQueryTests(SqlServerFixture sqlServer) : SemanticQueryContractTests(sqlServer)
 {

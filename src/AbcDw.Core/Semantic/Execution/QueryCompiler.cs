@@ -84,19 +84,50 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         // The measures that are worked out once for all rows, each with the rows that count for
         // it. Those that count the same rows are read together: the rows are one thing, made
         // here once, with the joins everything worked out from them needs.
+        // What an expression takes some of the members by, as a where or a subset does, is the condition of the one
+        // aggregate that is made of them: the rows are read once for every total over the same members, whichever of
+        // them each total counts. A condition that every one of those totals takes is asked of the rows instead, once.
         var measures = node.Outputs.SelectMany(output => MeasuresIn(output.Value)).ToArray();
         var overAll = measures
             .Where(measure => !measure.IsPerRow)
-            .GroupBy(measure => MembersOf(measure.Members))
+            .GroupBy(measure => MembersOf(BeforeTaken(measure.Members)))
             .ToDictionary(
                 same => same.Key,
-                same => source.Rows(same.First().Members, same.Select(measure => measure.Argument).OfType<PlannedExpression>()),
+                same =>
+                {
+                    var byAll = TakenByAll(same.Select(measure => TakenOf(measure.Members)));
+                    return (
+                        ByAll: byAll,
+                        Rows: source.Rows(
+                            BeforeTaken(same.First().Members, byAll),
+                            same.SelectMany(measure => TakenOf(measure.Members)
+                                    .Where(taken => !byAll.Contains(taken.Reference))
+                                    .Select(taken => taken.Condition)
+                                    .Append(measure.Argument))
+                                .OfType<PlannedExpression>()));
+                },
                 StringComparer.Ordinal);
+
+        // A node of one row whose every total is worked out once reads nothing from rows of its own: one of the
+        // sets of rows its totals are made of is then the read itself, and those totals are the aggregates of its
+        // one group. It is the set of the node's own members where a total is over them, and otherwise the first
+        // that is asked for. So nothing is read that nothing uses.
+        var once = measures.Where(measure => !measure.IsPerRow).Select(measure => MembersOf(BeforeTaken(measure.Members))).ToArray();
+        var ownMembers = MembersOf(BeforeTaken(node.Members));
+        var readItself = !isGrouped || node.Identity.Count > 0 || once.Length == 0 || once.Length < measures.Length
+            ? null
+            : once.Contains(ownMembers, StringComparer.Ordinal) ? ownMembers : once[0];
+
+        // What a measure is of, as a message names it: an attribute, or a subset that is counted.
+        static string Named(PlannedMeasure measure) =>
+            measure.Subset is { } subset
+                ? $"Subset '{subset}' of {measure.DeclaredBy.InWords}"
+                : $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}";
 
         SqlReadAggregate Aggregated(PlannedMeasure measure, SqlReadExpression? when) => new(
             FunctionOf(measure.Aggregate)
                 ?? throw new NotSupportedException(
-                    $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}, which node '{node.Id}' asks for, is worked out " +
+                    $"{Named(measure)}, which node '{node.Id}' asks for, is worked out " +
                     $"by '{measure.Aggregate}', which is not read yet."),
             measure.Argument is { } argument ? source.Said(argument) : null,
             when);
@@ -106,14 +137,23 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         // whatever more the measure asks, which is its own filter, the condition of the
         // aggregate. A measure over the row above or over all rows is an aggregate over
         // rows of its own, every condition of which the plan states: nothing is taken from
-        // the rows of the node.
+        // the rows of the node. Where those rows are the read itself, it is an aggregate of
+        // the read's one group.
         var ofTheNode = node.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
         var within = WithinOf(node.Members);
         SqlReadExpression Measured(PlannedMeasure measure)
         {
             if (!measure.IsPerRow)
             {
-                return new SqlReadOnce(overAll[MembersOf(measure.Members)], Aggregated(measure, null));
+                var members = MembersOf(BeforeTaken(measure.Members));
+                var (byAll, over) = overAll[members];
+                var aggregate = Aggregated(
+                    measure,
+                    All(TakenOf(measure.Members)
+                        .Where(taken => !byAll.Contains(taken.Reference))
+                        .Select(taken => source.Said(taken.Condition))
+                        .ToArray()));
+                return members == readItself ? aggregate : new SqlReadOnce(over, aggregate);
             }
 
             var asked = measure.Members.Predicates.Select(predicate => (predicate.Origin, predicate.Reference)).ToHashSet();
@@ -121,7 +161,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
             {
                 // A measure of the row itself counts among the row's members. One that left a condition of the node out would not.
                 throw new NotSupportedException(
-                    $"Attribute '{measure.Attribute}' of {measure.DeclaredBy.InWords}, as node '{node.Id}' asks for it, counts rows " +
+                    $"{Named(measure)}, as node '{node.Id}' asks for it, counts rows " +
                     "the node itself does not have. Such a measure is not read yet.");
             }
 
@@ -186,18 +226,21 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
         // The rows of the read itself: every condition of the node's members, whatever states
         // it, within the rows above. What the read is worked out from says the joins it needs.
-        var rows = source.Rows(
-            node.Members,
-            node.Identity.Select(part => part.Expression)
-                .Concat(node.Outputs.Select(output => output.Value))
-                .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>())
-                .Concat(measures
-                    .Where(measure => measure.IsPerRow)
-                    .SelectMany(measure => measure.Members.Predicates
-                        .Where(predicate => !ofTheNode.Contains((predicate.Origin, predicate.Reference)))
-                        .Select(predicate => predicate.Condition)
-                        .Append(measure.Argument))
-                    .OfType<PlannedExpression>()));
+        // Where the totals of a node of one row are the read, its rows are theirs.
+        var rows = readItself is not null
+            ? overAll[readItself].Rows
+            : source.Rows(
+                node.Members,
+                node.Identity.Select(part => part.Expression)
+                    .Concat(node.Outputs.Select(output => output.Value))
+                    .Concat(node.Outputs.Select(output => output.Shown).OfType<PlannedExpression>())
+                    .Concat(measures
+                        .Where(measure => measure.IsPerRow)
+                        .SelectMany(measure => measure.Members.Predicates
+                            .Where(predicate => !ofTheNode.Contains((predicate.Origin, predicate.Reference)))
+                            .Select(predicate => predicate.Condition)
+                            .Append(measure.Argument))
+                        .OfType<PlannedExpression>()));
         var above = RowsAbove(node);
         static string Told(PlannedKeyCheck check) => $"{check.Relation.Schema}.{check.Relation.Name} ({string.Join(", ", check.Columns.Select(column => column.Name))})";
         var ownChecks = node.KeyChecks.Where(check => check.Proof == KeyProof.CheckedAtExecution).ToArray();
@@ -368,6 +411,53 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         .. members.Start is { } start ? new[] { $"start {start.Node} {start.Through}" } : [],
     ];
 
+    /// <summary>
+    /// A membership without what an expression takes some of its members by: the members such
+    /// conditions are asked of. Those of the conditions that are named stay, and are asked of
+    /// the members with the rest.
+    /// </summary>
+    private static PlannedMembership BeforeTaken(PlannedMembership members, IReadOnlySet<string>? kept = null) =>
+        members.Predicates.All(predicate => predicate.Origin != PredicateOrigin.Taken)
+            ? members
+            : new()
+            {
+                Start = members.Start,
+                Predicates = members.Predicates
+                    .Where(predicate => predicate.Origin != PredicateOrigin.Taken || kept?.Contains(predicate.Reference) == true)
+                    .ToArray(),
+                Rows = members.Rows,
+            };
+
+    /// <summary>The conditions an expression takes some of the members of a membership by.</summary>
+    private static IEnumerable<PlannedPredicate> TakenOf(PlannedMembership members) =>
+        members.Predicates.Where(predicate => predicate.Origin == PredicateOrigin.Taken);
+
+    /// <summary>
+    /// The conditions that every one of some totals takes its members by, each by what states
+    /// it. Rows that are read for those totals alone are asked such a condition once, and no
+    /// total asks it again: a total of no rows comes to what a total of rows that all fail
+    /// its condition comes to, zero for a count and nothing for anything else.
+    /// </summary>
+    /// <param name="each">The conditions of each total.</param>
+    private static HashSet<string> TakenByAll(IEnumerable<IEnumerable<PlannedPredicate>> each)
+    {
+        HashSet<string>? byAll = null;
+        foreach (var conditions in each)
+        {
+            var stated = conditions.Select(condition => condition.Reference);
+            if (byAll is null)
+            {
+                byAll = stated.ToHashSet(StringComparer.Ordinal);
+            }
+            else
+            {
+                byAll.IntersectWith(stated);
+            }
+        }
+
+        return byAll ?? [];
+    }
+
     /// <summary>What tells one membership from another: every condition by where it comes from, and the rows it is within.</summary>
     private static string MembersOf(PlannedMembership members) =>
         string.Join("\n", members.Predicates.Select(predicate => $"{predicate.Origin} {predicate.Reference}").Append(WithinOf(members)));
@@ -502,7 +592,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 // row, which Rows joins to whatever asks for it. Where they are the members of an entity the row leads to,
                 // a row that leads to no such entity has nothing, which is told by the key they are set against.
                 case PlannedRelatedValue related:
-                    return new SqlReadGroupedValue(related.Input, Aggregate(related.Measure))
+                    return new SqlReadGroupedValue(related.Input, Aggregate(_related[related.Input], related.Measure))
                     {
                         Owner = related.IsOfAnEntityLedTo ? (SqlReadColumn)Said(_related[related.Input].Owner) : null,
                     };
@@ -551,11 +641,28 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         /// <summary>The rank a read gives rows for a planned rank: by what, and in how many groups.</summary>
         private SqlReadTile Tile(PlannedRank rank) => new(Said(rank.Value), rank.Groups);
 
-        /// <summary>One thing the members a row leads to come to, as an aggregate over the rows of those members.</summary>
-        private SqlReadAggregate Aggregate(PlannedRelatedMeasure measure) => new(
-            FunctionOf(measure.Aggregate)
-                ?? throw new NotSupportedException($"Node '{node.Id}' asks for '{measure.Aggregate}' of the members a row leads to, which is not read yet."),
-            measure.Argument is { } argument ? Said(argument) : null);
+        /// <summary>
+        /// One thing the members a row leads to come to, as an aggregate over the rows of those
+        /// members: of all of them, or of those that meet the conditions an expression took
+        /// some of them by, which are the condition of the aggregate. A condition that
+        /// everything asked of those members takes is none of the aggregate's: the members
+        /// are asked it once, before anything is made of them.
+        /// </summary>
+        /// <param name="of">The members the row leads to, with everything that is asked of them.</param>
+        /// <param name="measure">The one thing of what is asked of them.</param>
+        private SqlReadAggregate Aggregate(PlannedRelated of, PlannedRelatedMeasure measure)
+        {
+            var byAll = TakenByAll(of.Measures.Select(each => each.Conditions));
+            return new(
+                FunctionOf(measure.Aggregate)
+                    ?? throw new NotSupportedException(
+                        $"Node '{node.Id}' asks for '{measure.Aggregate}' of the members a row leads to, which is not read yet."),
+                measure.Argument is { } argument ? Said(argument) : null,
+                All(measure.Conditions
+                    .Where(condition => !byAll.Contains(condition.Reference))
+                    .Select(condition => Said(condition.Condition))
+                    .ToArray()));
+        }
 
         /// <summary>
         /// The rows of a membership: every condition it has, whatever states it, the rows
@@ -712,17 +819,32 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         /// place, and a member that names no row belongs to none.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// What a member gives, and what a member meets, is whatever its source binds it to,
         /// a column or not. Where it is what a population says of the members the member
         /// itself leads to, those are joined to the members the same way, one row for each
         /// member, before the members are taken together for the row: each level is made one
         /// of at its own grain.
+        /// </para>
+        /// <para>
+        /// What an expression takes some of the members by is the condition of each aggregate
+        /// that is made of those. Where everything asked of the members takes the same
+        /// condition, the members are asked it once instead, where they are read. A row that
+        /// leads to none that meet it then has no row joined, which reads as one that leads
+        /// to none at all: a count of zero, and nothing for anything else.
+        /// </para>
         /// </remarks>
         private SqlReadJoin Joined(PlannedRelated related, IReadOnlyList<PlannedRelatedMeasure> measures)
         {
             compiler._relatedChecks.AddRange(related.KeyChecks);
-            var conditions = related.Predicates.Select(predicate => predicate.Condition).ToArray();
-            var used = conditions.Concat(measures.Select(measure => measure.Argument).OfType<PlannedExpression>()).ToArray();
+            var byAll = TakenByAll(related.Measures.Select(each => each.Conditions));
+            var conditions = related.Measures
+                .Take(1)
+                .SelectMany(first => first.Conditions.Where(condition => byAll.Contains(condition.Reference)).Select(condition => condition.Condition))
+                .ToArray();
+            var used = conditions
+                .Concat(measures.SelectMany(measure => measure.Conditions.Select(condition => condition.Condition).Append(measure.Argument)).OfType<PlannedExpression>())
+                .ToArray();
             var deeper = RelatedIn(used, related.Source.Related);
             var rows = new SqlReadRows(
                 new(related.Source.Relation, related.Alias),
@@ -733,7 +855,10 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 All(conditions.Select(Said).ToArray()));
             var back = (SqlReadColumn)Said(related.Back);
             return new(
-                new SqlReadSource(related.Source.Relation, related.Alias) { Grouped = new(rows, [back], measures.Select(Aggregate).ToArray()) },
+                new SqlReadSource(related.Source.Relation, related.Alias)
+                {
+                    Grouped = new(rows, [back], measures.Select(measure => Aggregate(related, measure)).ToArray()),
+                },
                 new SqlReadComparison(SqlReadComparisonOperator.Equal, back, Said(related.Owner)));
         }
 

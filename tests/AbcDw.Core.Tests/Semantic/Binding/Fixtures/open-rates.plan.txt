@@ -1,0 +1,57 @@
+node orders: one row, at $.root
+  reads entity 'order' from warehouse.fact_sale as t0 (late, net, sale_key, state_code)
+    key: id = t0.sale_key Integer
+  counts each entity once when
+    warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
+  members
+    starts from every row of the source
+  a row is told by
+    nothing: there is one
+  outputs
+    all: Integer =
+      count() Integer, which is attribute 'order-count' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+    total: Number, may be empty =
+      sum(t0.net) Number, which is attribute 'total-amount' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+    average: Number, may be empty =
+      average(t0.net) Number, which is attribute 'average-amount' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+    open: Integer =
+      count() Integer, which is attribute 'open-count' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+        is taken by an expression where is-open: equals(t0.state_code, :c0)
+    open-amount: Number, may be empty =
+      sum(t0.net) Number, which is attribute 'total-amount' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+        is taken by an expression where is-open: equals(t0.state_code, :c1)
+    rate: Number, may be empty = the first divided by the second, and nothing where the second is nothing or zero
+      count() Integer, which is attribute 'open-count' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+        is taken by an expression where is-open: equals(t0.state_code, :c2)
+      count() Integer, which is attribute 'order-count' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+    at-once: Number, may be empty = the first divided by the second, and nothing where the second is nothing or zero
+      count() Integer, a piece of attribute 'open-rate-at-once' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+        is taken by an expression where is-open: equals(t0.state_code, :c3)
+      count() Integer, a piece of attribute 'open-rate-at-once' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+    overdue: Number, may be empty =
+      sum(t0.net) Number, which is attribute 'overdue-open-amount' of population 'orders', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+        is taken by an expression where is-open: equals(t0.state_code, :c4)
+        is taken by an expression where is-overdue: t0.late
+  ordered by
+  is read within
+    no row: it is the root
+made from
+  mapping orders: 1545fd62281f0958
+  population orders: fc65360815c2aab5
+  relation warehouse.fact_sale: late Boolean, net Decimal, sale_key Int64, state_code String
+parameters of stated values
+  :c0 Text
+  :c1 Text
+  :c2 Text
+  :c3 Text
+  :c4 Text

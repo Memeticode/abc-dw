@@ -544,7 +544,7 @@ public sealed class ReportDefinitionTests
         // The count of calls is renamed in the model. The report as it is kept names the old one.
         var renamed = CallFixture.CallModel(CallFixture.Calls with
         {
-            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
         });
 
         var report = Report();

@@ -49,14 +49,14 @@ public sealed class EntityFormulaTests
                 EntityRelationFields = [new() { Id = "customer", Target = "customer" }],
                 KeyFields = ["number"],
                 PopulationAttributeFields = ofLine.Any(field => field.Id == "amount")
-                    ? [new() { Id = "total", Kind = ValueKind.Number, Expression = Apply("sum", Field("amount")) }]
+                    ? [new() { Id = "total", Kind = ValueKind.Number, Expression = Members("sum", Field("amount")) }]
                     : [],
             },
         ],
     };
 
     private static string Refusal(EntityAttributeField[] ofLine, params EntityAttributeField[] ofCustomer) =>
-        Assert.Throws<ArgumentException>(() => Model(ofLine, ofCustomer).Check()).Message;
+        Assert.ThrowsAny<ArgumentException>(() => Model(ofLine, ofCustomer).Check()).Message;
 
     private static readonly EntityAttributeField Amount = Worked("amount", ValueKind.Number, Apply("multiply", Field("quantity"), Field("unit-price")));
 
@@ -89,9 +89,12 @@ public sealed class EntityFormulaTests
         Assert.Equal(
             "Field 'share' of entity 'line' is Integer for each one, and its expression gives Number for each member.",
             Refusal([Worked("share", ValueKind.Integer, Apply("divide", Field("quantity"), Field("quantity")))]));
+        // Nothing of all the lines together is written in it: a field of one line has no members at hand.
         Assert.Equal(
-            "Field 'lines' of entity 'line' is Integer for each one, and its expression gives Integer for all the members together.",
-            Refusal([Worked("lines", ValueKind.Integer, Apply("count"))]));
+            "The expression of field 'lines' of entity 'line' cannot be read. members() stands for the members a population says " +
+            "something of, in the expression of an attribute or of a subset. This expression is about one entity of population " +
+            "'lines'. (At character 1.)",
+            Refusal([Worked("lines", ValueKind.Integer, Members("count"))]));
         Assert.Equal(
             "The expression of field 'amount' of entity 'line' cannot be read. The path 'price' cannot be followed: entity " +
             "'line' has no field 'price'.",
@@ -178,8 +181,8 @@ public sealed class EntityFormulaTests
                     KeyFields = ["id"],
                     PopulationAttributeFields =
                     [
-                        new() { Id = "headcount", Kind = ValueKind.Integer, Expression = Apply("count") },
-                        new() { Id = "top-grade", Kind = ValueKind.Integer, Expression = Apply("maximum", Field("grade")) },
+                        new() { Id = "headcount", Kind = ValueKind.Integer, Expression = Members("count") },
+                        new() { Id = "top-grade", Kind = ValueKind.Integer, Expression = Members("maximum", Field("grade")) },
                     ],
                 },
             ],

@@ -15,6 +15,7 @@ namespace AbcDw.Server;
 /// <list type="table">
 /// <item><term>GET /semantic</term><description>Everything the semantic layer holds. <c>?expressions=text</c> gives each expression as a line of text.</description></item>
 /// <item><term>GET /semantic/functions</term><description>The functions an expression can apply.</description></item>
+/// <item><term>GET /semantic/operations</term><description>What an expression can do with many entities, written after them with a dot: each with how it is written and what it does.</description></item>
 /// <item><term>PUT /semantic/populations/{id}</term><description>Registers a population, or gives it another definition. The ID is its plural ID, such as <c>sales_orders</c>.</description></item>
 /// <item><term>PUT /semantic/populations/{id}/mapping</term><description>Gives a population its mapping.</description></item>
 /// <item><term>DELETE on each of those two</term><description>Removes it. <c>?comment=</c> says why, and for a population <c>?withMapping=true</c> takes its mapping along.</description></item>
@@ -35,10 +36,11 @@ namespace AbcDw.Server;
 /// </para>
 /// <para>
 /// An expression travels as its tree, or as the line of text <see cref="ExpressionText"/>
-/// gives, such as <c>equals(status, "open")</c>. A PUT takes either. Answers give the tree
-/// unless <c>expressions=text</c> asks for the line, which is what the pages show and send.
-/// A population carries expressions: the formula of a field, the filter of a field that leads
-/// to some of the entities of a population, and what it says of all its entities together.
+/// gives, such as <c>equals(status, "open")</c> or <c>members().sum(amount)</c>. A PUT takes
+/// either. Answers give the tree unless <c>expressions=text</c> asks for the line, which is
+/// what the pages show and send. A population carries expressions: the formula of a field,
+/// the expression of a field that leads to all or some of what another field leads to, and
+/// what it says of all its entities together: its segments, its subsets, and its attributes.
 /// </para>
 /// <para>
 /// A population goes by two IDs, and both stay as they were given. Its plural ID, such as
@@ -72,6 +74,10 @@ internal static class SemanticEndpoints
         semantic.MapGet("/functions", () => Results.Ok(ExpressionFunction.All.Select(function => new
         {
             id = function.Id, does = function.Does, isOfMany = function.IsOfMany,
+        })));
+        semantic.MapGet("/operations", () => Results.Ok(ExpressionOperation.All.Select(operation => new
+        {
+            id = operation.Id, written = operation.Written, does = operation.Does,
         })));
 
         foreach (var (kind, path) in new[]
@@ -204,10 +210,14 @@ internal static class SemanticEndpoints
                 asText && entry.Document is { } document ? entry with { Document = ForReading(kind, document) } : entry)));
     }
 
-    /// <summary>A document with its expressions as lines of text. A mapping holds none, and is given as it is.</summary>
+    /// <summary>
+    /// A document of the history with its expressions as lines of text. It is given as it was
+    /// written, also where a population is no longer written that way: what was kept is shown,
+    /// and is not read as a definition is read now. A mapping holds no expression.
+    /// </summary>
     private static string ForReading(SemanticObjectKind kind, string document) => kind switch
     {
-        SemanticObjectKind.Population => SemanticDocument.WriteForReading(SemanticDocument.ReadPopulation(document)),
+        SemanticObjectKind.Population => SemanticDocument.WriteAsKeptForReading(document),
         _ => document,
     };
 

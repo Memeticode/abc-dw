@@ -88,15 +88,17 @@ export function membersAsked(source: PopulationRef, filter: string | undefined, 
 
 /**
  * The node that asks what a population says of its entities together: one row, with the
- * value of each attribute given, worked out over those that meet the filters, or over all of
- * them when none is set.
+ * value of each attribute given and how many of them each subset given holds, worked out
+ * over those that meet the filters, or over all of them when none is set. An attribute and a
+ * subset of a population never share an ID, so each is its own output.
  */
-export function saidNode(source: PopulationRef, attributes: string[], filter: string | undefined) {
+export function saidNode(source: PopulationRef, attributes: string[], subsets: string[], filter: string | undefined) {
   return {
     id: 'said',
     kind: 'aggregate',
     source,
-    attributes: attributes.map((id) => ({ id, attribute: id })),
+    ...(attributes.length === 0 ? {} : { attributes: attributes.map((id) => ({ id, attribute: id })) }),
+    ...(subsets.length === 0 ? {} : { subsets: subsets.map((id) => ({ id, subset: id })) }),
     ...(filter === undefined ? {} : { filter }),
   }
 }

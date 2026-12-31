@@ -16,38 +16,39 @@ interface Of {
 
 /**
  * What a population field can be, as the form offers it: whether it is said of all of them
- * together or tells them apart, what it says, which entity fields it can be of, the formula
- * that works it out, and the kind of value that gives. Another is added here. The last of each
- * type is a formula that is typed, for whatever the others do not say.
+ * together, is some of them, or tells them apart, what it says, which entity fields it can be
+ * of, the formula that works it out, and the kind of value that gives. Another is added here.
+ * The last of each type is a formula that is typed, for whatever the others do not say.
  */
 interface FieldKind {
   id: string
   label: string
-  type: 'attribute' | 'segment'
+  type: 'attribute' | 'subset' | 'segment'
   says: string
   /** Which entity fields it can be of. Left out, it is of no field, as a count is. */
   takes?: (field: Of) => boolean
   /** The formula the form writes, of the field chosen. Left out where the formula is typed. */
   formula?: (field: string) => string
-  /** For a formula that is typed: one to show as an example, and the kind of value offered first. */
-  typed?: { example: string; kind: ValueKind }
+  /** For a formula that is typed: one to show as an example, and the kind of value offered first, where it gives a value. */
+  typed?: { example: string; kind?: ValueKind }
   /** The kind of value it gives. Left out, what the field it is of holds, or what is chosen for a typed formula. */
   gives?: ValueKind
 }
 
 const isNumber = (field: Of) => field.kind === 'integer' || field.kind === 'number'
+const isCondition = (field: Of) => field.kind === 'boolean'
 const isDate = (field: Of) => field.kind === 'date' || field.kind === 'dateTime'
 const isOrdered = (field: Of) => isNumber(field) || isDate(field)
 
 const kinds: FieldKind[] = [
-  { id: 'count', label: 'Count', type: 'attribute', says: 'How many there are.', formula: () => 'count()', gives: 'integer' },
+  { id: 'count', label: 'Count', type: 'attribute', says: 'How many there are.', formula: () => 'members().count()', gives: 'integer' },
   {
     id: 'sum',
     label: 'Sum of a field',
     type: 'attribute',
     says: 'What a number each one has comes to added up.',
     takes: isNumber,
-    formula: (field) => `sum(${field})`,
+    formula: (field) => `members().sum(${field})`,
   },
   {
     id: 'average',
@@ -55,7 +56,7 @@ const kinds: FieldKind[] = [
     type: 'attribute',
     says: 'The average of a number each one has.',
     takes: isNumber,
-    formula: (field) => `average(${field})`,
+    formula: (field) => `members().average(${field})`,
     gives: 'number',
   },
   {
@@ -64,7 +65,7 @@ const kinds: FieldKind[] = [
     type: 'attribute',
     says: 'The smallest or earliest of what each one has for a field.',
     takes: isOrdered,
-    formula: (field) => `minimum(${field})`,
+    formula: (field) => `members().minimum(${field})`,
   },
   {
     id: 'maximum',
@@ -72,14 +73,29 @@ const kinds: FieldKind[] = [
     type: 'attribute',
     says: 'The largest or latest of what each one has for a field.',
     takes: isOrdered,
-    formula: (field) => `maximum(${field})`,
+    formula: (field) => `members().maximum(${field})`,
   },
   {
     id: 'attribute-formula',
     label: 'A formula',
     type: 'attribute',
-    says: 'Whatever a formula works out over all of them. Inside a function that makes one of many, such as sum, a name is a field of each one. Outside one it is another field said of all of them together, so a formula can set several of those beside each other.',
+    says: 'Whatever a formula works out over all of them. What is made of them says so with members(), which stands for whichever of them are asked: members().sum(amount), or members().where(is-open).count() for some of them. A name between the brackets is a field of each one. A name that stands alone is another field said of all of them together, so a formula can set several of those beside each other.',
     typed: { example: 'divide(total-amount, order-count)', kind: 'number' },
+  },
+  {
+    id: 'where-field',
+    label: 'Those a field holds for',
+    type: 'subset',
+    says: 'Those of them for which a field that is true or false is true, such as the open ones.',
+    takes: isCondition,
+    formula: (field) => `members().where(${field})`,
+  },
+  {
+    id: 'subset-formula',
+    label: 'A formula',
+    type: 'subset',
+    says: 'Those of them a formula takes. It starts from members(), which stands for whichever of them are asked, and takes those a condition about one of them holds for, or some of another subset.',
+    typed: { example: 'members().where(equals(status, "open"))' },
   },
   {
     id: 'field',
@@ -145,7 +161,8 @@ const said = (text: string) => (text.trim() === '' ? undefined : text.trim())
 
 /**
  * The form that adds a population field to a population: something that is said of all its
- * entities together, or that tells them apart, worked out over whichever of them are asked.
+ * entities together, some of them, or what tells them apart, worked out over whichever of
+ * them are asked.
  * What it says is chosen among a few, each of an entity field where it takes one, and the
  * form writes the formula. It is kept with the population, whose definition is saved whole
  * with the field added, and the rest of it and where it is read from stay as they are.
@@ -203,7 +220,7 @@ export function PopulationFieldDialog({
     }
 
     // A formula that is typed starts as the kind of value such a formula mostly gives.
-    if (to.typed !== undefined) {
+    if (to.typed?.kind !== undefined) {
       setTypedKind(to.typed.kind)
     }
   }
@@ -220,6 +237,11 @@ export function PopulationFieldDialog({
             ? [{ ...named, target: chosen.target, expression: formula, values: [] }]
             : [{ ...named, kind: gives, expression: formula, values: [] }]),
       ]
+      // A subset holds entities of the population that says it, which it names by its plural ID.
+      const subsets = [
+        ...(population.populationSubsetFields ?? []),
+        ...(kind.type === 'subset' ? [{ ...named, target: population.pluralId, expression: formula }] : []),
+      ]
       const attributes = [
         ...population.populationAttributeFields,
         ...(kind.type === 'attribute' ? [{ ...named, kind: gives, forms: [], expression: formula }] : []),
@@ -228,11 +250,13 @@ export function PopulationFieldDialog({
         {
           ...population,
           populationSegmentFields: segments,
+          // The list is left out where there is no subset, so that such a population is written as it always was.
+          populationSubsetFields: subsets.length > 0 ? subsets : undefined,
           populationAttributeFields: attributes,
           // The new field comes last, which is said where that is not one type after the other.
           populationFieldOrder: orderToSave(
             [...saidFieldsOf(population).map((field) => field.id), named.id],
-            [...segments, ...attributes].map((field) => field.id),
+            [...segments, ...subsets, ...attributes].map((field) => field.id),
           ),
         },
         // Where the population is read from is said again as it is, so that it stays.
@@ -297,6 +321,7 @@ export function PopulationFieldDialog({
                 {(
                   [
                     ['attribute', 'Of all of them together'],
+                    ['subset', 'Some of them'],
                     ['segment', 'Tells them apart'],
                   ] as const
                 ).map(([type, heading]) => (
@@ -325,7 +350,7 @@ export function PopulationFieldDialog({
                 </select>
               </div>
             )}
-            {kind.typed !== undefined && (
+            {kind.typed?.kind !== undefined && (
               <div className="field">
                 <label htmlFor={`${formId}-gives`}>Kind</label>
                 <select id={`${formId}-gives`} value={typedKind} onChange={(event) => setTypedKind(event.target.value as ValueKind)}>
@@ -360,13 +385,21 @@ export function PopulationFieldDialog({
                 Its formula is <span className="mono">{formula}</span>.{' '}
               </>
             )}
-            {kind.type === 'attribute'
-              ? `It is worked out over whichever ${pluralLabelOf(population)} are asked: all of them, those of a row, or those a filter lets in.`
-              : ranks.has(kind.id)
-                ? `Each is ranked among those that are asked: all ${pluralLabelOf(population)}, or those a filter leaves.`
-                : `${pluralLabelOf(population)} are told apart by it wherever they are asked.`}
+            {kind.type === 'attribute' ? (
+              `It is worked out over whichever ${pluralLabelOf(population)} are asked: all of them, those of a row, or those a filter lets in.`
+            ) : kind.type === 'subset' ? (
+              <>
+                It is taken of whichever {pluralLabelOf(population)} are asked, and what is said of all of them is asked
+                of it by writing it after it, as in{' '}
+                <span className="mono">members().{id.trim() === '' ? 'open-orders' : id.trim()}.count()</span>.
+              </>
+            ) : ranks.has(kind.id) ? (
+              `Each is ranked among those that are asked: all ${pluralLabelOf(population)}, or those a filter leaves.`
+            ) : (
+              `${pluralLabelOf(population)} are told apart by it wherever they are asked.`
+            )}
           </p>
-          {kind.typed !== undefined && <FormulaHelp />}
+          {kind.typed !== undefined && <FormulaHelp of={population} populations={layer.populations} />}
 
           <div className="field">
             <label htmlFor={`${formId}-description`}>

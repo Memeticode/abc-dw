@@ -203,10 +203,11 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
         var postGis = schema ?? "public";
         var places = await CreatePlacesAsync(database, postGis);
         var sources = new DataSourceController(database);
+        var databases = new DatabaseSourceController(database);
         var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
-        await sources.CreateAsync(source);
+        await databases.CreateAsync(source);
 
-        await sources.RegisterAsync(source.Id, "places", places, [new("id"), new("spot"), new("area"), new("here")]);
+        await databases.RegisterAsync(source.Id, "places", places, [new("id"), new("spot"), new("area"), new("here")]);
 
         // The view hands each column over as the type PostGIS has for its kind, also the one
         // the table keeps as a point of PostgreSQL's own.
@@ -291,17 +292,18 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
             """);
         var stores = new SqlObjectName(schema, "stores");
         var sources = new DataSourceController(Controller);
+        var databases = new DatabaseSourceController(Controller);
         var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
-        await sources.CreateAsync(source);
+        await databases.CreateAsync(source);
 
         // The table says which of its columns can be read another way: the shapes PostgreSQL
         // keeps by itself, and not the one PostGIS keeps, which says what it is.
-        var columns = (await sources.GetRelationColumnsAsync(source, stores))!;
+        var columns = (await databases.GetRelationColumnsAsync(source, stores))!;
         SqlColumnReading[] both = [SqlColumnReading.OnTheEarth, SqlColumnReading.OnTheEarthLatitudeFirst];
         Assert.Equal(
             [null, both, both, both, null], columns.Select(column => column.Readings?.ToArray()));
 
-        await sources.RegisterAsync(
+        await databases.RegisterAsync(
             source.Id,
             "stores",
             stores,
@@ -363,9 +365,10 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
     {
         var places = await CreatePlacesAsync(Controller);
         var sources = new DataSourceController(Controller);
+        var databases = new DatabaseSourceController(Controller);
         var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
-        await sources.CreateAsync(source);
-        Task RegisterAsync(string[] columns, string read, SqlColumnReading reading) => sources.RegisterAsync(
+        await databases.CreateAsync(source);
+        Task RegisterAsync(string[] columns, string read, SqlColumnReading reading) => databases.RegisterAsync(
             source.Id,
             "places",
             places,
@@ -414,10 +417,11 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
         await new DataConnectionController(database).CreateAsync(connection, new SqlSecret(reader.Password));
         var source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = remote };
         var sources = new DataSourceController(database);
-        await sources.CreateAsync(source);
+        var databases = new DatabaseSourceController(database);
+        await databases.CreateAsync(source);
         var items = new SqlObjectName("public", "items");
 
-        var columns = (await sources.GetRelationColumnsAsync(source, items))!;
+        var columns = (await databases.GetRelationColumnsAsync(source, items))!;
         Assert.Equal(
             [
                 "id:int4:Int32:", "label:text:String:", "here:point:Geometry:OnTheEarth,OnTheEarthLatitudeFirst",
@@ -427,7 +431,7 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
                 $"{column.Name}:{column.TypeName}:{column.Column?.DataKind}:{string.Join(",", column.Readings ?? [])}"));
 
         // A page of the table as it is there, before it is registered.
-        var page = (await sources.GetRelationRowsAsync(source, items, 10))!;
+        var page = (await databases.GetRelationRowsAsync(source, items, 10))!;
         Assert.Equal(
             new object?[][]
             {
@@ -436,7 +440,7 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
             },
             page.Rows.Select(row => row.ToArray()).ToArray());
 
-        await sources.RegisterAsync(
+        await databases.RegisterAsync(
             source.Id,
             "items",
             items,
@@ -460,9 +464,9 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
         var plain = await CreateDatabaseAsync(withPostGis: false);
         await plain.ExecuteAsync(new EnableLinkKindCommand(SqlLinkKind.Postgres));
         await new DataConnectionController(plain).CreateAsync(connection, new SqlSecret(reader.Password));
-        var there = new DataSourceController(plain);
-        await there.CreateAsync(source);
-        var unread = (await there.GetRelationColumnsAsync(source, items))!;
+        var thereDatabases = new DatabaseSourceController(plain);
+        await thereDatabases.CreateAsync(source);
+        var unread = (await thereDatabases.GetRelationColumnsAsync(source, items))!;
         Assert.Equal(
             [
                 null,
@@ -546,10 +550,10 @@ public sealed class PostgresShapeTests(PostgresFixture postgres)
             INSERT INTO "{schema}".stores VALUES (1, point(4.47917, 51.9225)), (2, point(51.9225, 104.47917));
             """,
             database.Connection.Database);
-        var sources = new DataSourceController(database);
+        var databases = new DatabaseSourceController(database);
         var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
-        await sources.CreateAsync(source);
-        await sources.RegisterAsync(
+        await databases.CreateAsync(source);
+        await databases.RegisterAsync(
             source.Id,
             "stores",
             new SqlObjectName(schema, "stores"),

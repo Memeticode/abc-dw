@@ -1,0 +1,51 @@
+{
+  "root": {
+    "id": "by-customer",
+    "kind": "aggregate",
+    "source": {
+      "population": "orders"
+    },
+    "segments": [
+      {
+        "id": "customer",
+        "segment": "customer"
+      }
+    ],
+    "attributes": [
+      {
+        "id": "open",
+        "attribute": "open-count"
+      },
+      {
+        "id": "all",
+        "attribute": "order-count"
+      },
+      {
+        "id": "rate",
+        "attribute": "open-rate"
+      }
+    ],
+    "calculations": [
+      {
+        "id": "open-of-all",
+        "measure": {
+          "attribute": "open-count",
+          "scope": "total"
+        }
+      },
+      {
+        "id": "share",
+        "divide": [
+          {
+            "attribute": "open-count",
+            "scope": "current"
+          },
+          {
+            "attribute": "open-count",
+            "scope": "total"
+          }
+        ]
+      }
+    ]
+  }
+}

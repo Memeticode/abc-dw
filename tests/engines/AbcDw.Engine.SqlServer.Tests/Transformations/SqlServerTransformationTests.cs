@@ -19,9 +19,9 @@ public sealed class SqlServerTransformationTests(SqlServerFixture sqlServer)
     /// <summary>A data source with one dataset, <c>orders</c>, of two orders, and the view an input reads it through.</summary>
     private async Task<SqlObjectName> CreateOrdersDatasetAsync()
     {
-        var sources = new DataSourceController(Controller);
+        var databases = new DatabaseSourceController(Controller);
         var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
-        await sources.CreateAsync(source);
+        await databases.CreateAsync(source);
         var table = new SqlObjectName(SqlEngineFixture.Unique("landed"), "orders");
         await sqlServer.ExecuteAsync(
             $"""
@@ -29,7 +29,7 @@ public sealed class SqlServerTransformationTests(SqlServerFixture sqlServer)
             CREATE TABLE [{table.Schema}].[orders] (order_id bigint NOT NULL PRIMARY KEY, customer nvarchar(40) NOT NULL);
             INSERT INTO [{table.Schema}].[orders] VALUES (1, N'acme'), (2, N'globex');
             """);
-        await sources.RegisterAsync(source.Id, "orders", table, [new("order_id"), new("customer")]);
+        await databases.RegisterAsync(source.Id, "orders", table, [new("order_id"), new("customer")]);
         return SourceDataset.RelationOf(source.Id, "orders");
     }
 

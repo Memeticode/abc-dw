@@ -54,9 +54,9 @@ public sealed class PostgresTransformationTests(PostgresFixture postgres) : IAsy
         await new DataConnectionController(Controller).CreateAsync(connection, new SqlSecret(_reader.Password));
 
         _source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = _remote };
-        var sources = new DataSourceController(Controller);
-        await sources.CreateAsync(_source);
-        await sources.RegisterAsync(
+        var databases = new DatabaseSourceController(Controller);
+        await databases.CreateAsync(_source);
+        await databases.RegisterAsync(
             _source.Id,
             "items",
             new SqlObjectName("public", "items"),

@@ -7,18 +7,24 @@ namespace AbcDw.Semantic;
 /// <remarks>
 /// <para>
 /// <see cref="All"/> is every function there is. Adding one there is how expressions come to
-/// say more: the tree keeps its three kinds of piece.
+/// say more of values: the tree keeps its kinds of piece.
 /// </para>
 /// <para>
 /// A function of many, such as <c>sum</c>, takes one step from many to one each time it is
-/// applied. Given a list or a map, it works on the innermost one: the sum of a list of numbers
-/// is a number, and the sum of a list of lists is a list, of the sum of each. Given one value
-/// that each member has, it works on the members and gives one value for all of them. So the
-/// sum of the sum of a list each member has adds up each member's list, and then the members.
+/// applied to a list or a map. It works on the innermost one: the sum of a list of numbers is
+/// a number, and the sum of a list of lists is a list, of the sum of each.
 /// </para>
 /// <para>
-/// One value that is already of all the members is as far as it goes: nothing is added up
-/// twice. Every other function gives something of the level it was given.
+/// It is not what makes one of many entities. That is an <see cref="ExpressionOperation"/>,
+/// written after the entities: <c>members().sum(amount)</c>, <c>orders.count()</c>. Before a
+/// population was something an expression gives, a function of many that was applied to
+/// nothing, or to one value each member has, was of the members at hand, as <c>count()</c>
+/// and <c>sum(amount)</c> were. What that would give is still told here, at the level of all
+/// the members, so that <see cref="SemanticModel"/> refuses it as what it is, with what to
+/// write in its place.
+/// </para>
+/// <para>
+/// Every other function gives something of the level it was given.
 /// </para>
 /// <para>
 /// A function that ranks the members, such as <c>decile</c>, gives a value for each member
@@ -48,10 +54,7 @@ public sealed class ExpressionFunction
     /// <summary>What the function does, in a sentence.</summary>
     public string Does { get; }
 
-    /// <summary>
-    /// Whether it makes one of many: of the values of a list or a map, or of what each member
-    /// has, which gives one value for all the members together.
-    /// </summary>
+    /// <summary>Whether it makes one of many: of the values a list or a map holds.</summary>
     public bool IsOfMany { get; }
 
     /// <summary>What the function gives when it is applied to arguments that give these.</summary>
@@ -124,14 +127,26 @@ public sealed class ExpressionFunction
             (f, a) => Calculate(f, a, exactlyTwo: true, mayHaveAFraction: true)),
         new("year", "The year of a date, such as 2026.", false, PartOfDate),
         new("month", "The month of a date, from 1 for January to 12 for December.", false, PartOfDate),
-        new("count", "How many members there are, or how many values a list or a map holds.", true, Count),
-        new("sum", "What the numbers of a list or a map, or a number each member has, come to added up.", true,
-            (f, a) => Aggregate(f, a, numbers: true)),
-        new("average", "The average of the numbers of a list or a map, or of a number each member has.", true, Average),
-        new("minimum", "The smallest or earliest of the values of a list or a map, or of a value each member has.", true,
-            (f, a) => Aggregate(f, a, numbers: false)),
-        new("maximum", "The largest or latest of the values of a list or a map, or of a value each member has.", true,
-            (f, a) => Aggregate(f, a, numbers: false)),
+        new("count",
+            "How many values a list or a map holds. The entities of a population are counted by the operation of the same " +
+            "name, written after them: members().count().",
+            true, Count),
+        new("sum",
+            "What the numbers of a list or a map come to added up. A number each entity of a population has is added up by " +
+            "the operation of the same name: members().sum(amount).",
+            true, (f, a) => Aggregate(f, a, numbers: true)),
+        new("average",
+            "The average of the numbers of a list or a map. That of a number each entity of a population has is the " +
+            "operation of the same name: members().average(amount).",
+            true, Average),
+        new("minimum",
+            "The smallest or earliest of the values of a list or a map. That of a value each entity of a population has is " +
+            "the operation of the same name: members().minimum(amount).",
+            true, (f, a) => Aggregate(f, a, numbers: false)),
+        new("maximum",
+            "The largest or latest of the values of a list or a map. That of a value each entity of a population has is " +
+            "the operation of the same name: members().maximum(amount).",
+            true, (f, a) => Aggregate(f, a, numbers: false)),
         new("ntile",
             "Which of so many groups of equal size a member falls in when the members are put in the order of a number " +
             "or a date each has: 1 for the smallest. The number of groups is stated, as in ntile(amount, 5). Fewer members " +
@@ -215,7 +230,7 @@ public sealed class ExpressionFunction
         }
 
         var asked = arguments[0];
-        if (asked.Forms.Count > 0)
+        if (asked.Forms.Count > 0 || asked.Population is not null)
         {
             throw Refusal(function, $"takes one value or one thing, and was given {asked.InWords}.");
         }
@@ -272,6 +287,8 @@ public sealed class ExpressionFunction
 
     private static ExpressionResult Count(ExpressionFunction function, IReadOnlyList<ExpressionResult> arguments)
     {
+        // Given nothing, it was how the members at hand were counted before a formula said which entities it is of.
+        // What that came to is still told, and the model refuses it with what to write instead.
         if (arguments.Count == 0)
         {
             return new() { Level = ExpressionLevel.Set, Kind = ValueKind.Integer };
@@ -279,15 +296,13 @@ public sealed class ExpressionFunction
 
         if (arguments.Count > 1)
         {
-            throw Refusal(function, $"takes nothing or one list or map, and was given {arguments.Count}.");
+            throw Refusal(function, $"takes one list or map, and was given {arguments.Count}.");
         }
 
         var many = arguments[0];
         return many.Forms.Count > 0
             ? new() { Level = many.Level, Kind = ValueKind.Integer, Forms = WithoutInnermost(many) }
-            : throw Refusal(
-                function,
-                $"counts the members when it is given nothing, or the values of a list or a map, and was given {many.InWords}.");
+            : throw Refusal(function, $"counts the values of a list or a map, and was given {many.InWords}.");
     }
 
     /// <summary>A part of a date is a whole number of the level the date is at.</summary>
@@ -355,7 +370,7 @@ public sealed class ExpressionFunction
     {
         if (arguments.Count != 1)
         {
-            throw Refusal(function, $"takes one list or map, or one thing each member has, and was given {arguments.Count}.");
+            throw Refusal(function, $"takes one list or map, and was given {arguments.Count}.");
         }
 
         var many = arguments[0];
@@ -372,13 +387,14 @@ public sealed class ExpressionFunction
             return new() { Level = many.Level, Kind = many.Kind, Forms = WithoutInnermost(many) };
         }
 
-        // One value: it has to be one each member has, and the members are made into one.
+        // One value each member has: what was made one of over the members at hand before a formula said which
+        // entities it is of. What that came to is still told, and the model refuses it with what to write instead.
         return many.Level switch
         {
             ExpressionLevel.Member => new() { Level = ExpressionLevel.Set, Kind = many.Kind },
             ExpressionLevel.Set => throw Refusal(
                 function, "was given one value that is already of all the members together, and there is nothing more to make one of."),
-            _ => throw Refusal(function, "takes a list or a map, or something each member has, and was given a stated value."),
+            _ => throw Refusal(function, "takes a list or a map, and was given a stated value."),
         };
     }
 

@@ -8,7 +8,11 @@ namespace AbcDw.Server;
 /// Every error is a problem details document (RFC 9457) whose <c>detail</c> is the message to
 /// show the user. The status tells the kind of error apart:
 /// 400 for a request that is not valid, 404 for something that does not exist, and 409 for a
-/// request that is valid but that the database, as it is now, refuses.
+/// request that is valid but that the database, as it is now, refuses. An expression that is
+/// refused says more beside its message: its <c>code</c>, the <c>position</c> of the first
+/// character it is about, counted from nothing, and their <c>length</c>, the
+/// <c>suggestion</c> to write in their place, and the <c>reference</c> to the field whose
+/// expression it is, each where it can be told.
 /// </remarks>
 internal static class ApiErrors
 {
@@ -41,6 +45,19 @@ internal static class ApiErrors
 
     private static IResult? ToProblem(Exception error) => error switch
     {
+        // An expression of a definition is refused: where in its line of text it is, and what to write there instead,
+        // are told with the reason, each where it can be.
+        AbcDw.Semantic.ExpressionException { Diagnostic: var told } => Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "The request is not valid",
+            detail: told.Message,
+            extensions: new (string Name, object? Value)[]
+                {
+                    ("code", told.Code), ("position", told.At), ("length", told.Length), ("suggestion", told.Suggestion), ("reference", told.Reference),
+                }
+                .Where(each => each.Value is not null)
+                .ToDictionary(each => each.Name, each => each.Value)),
+
         // The request breaks a rule of the model, whatever the database holds.
         ArgumentException or NotSupportedException or FormatException => BadRequest(error.Message),
 

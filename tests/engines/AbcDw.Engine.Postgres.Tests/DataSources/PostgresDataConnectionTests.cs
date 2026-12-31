@@ -119,15 +119,15 @@ public sealed class PostgresDataConnectionTests(PostgresFixture postgres) : IAsy
         var other = await CreateAsync();
         await Connections.CreateAsync(one, new SqlSecret(rotated.Password));
         await Connections.CreateAsync(two, new SqlSecret(rotated.Password));
-        var sources = new DataSourceController(Controller);
+        var databases = new DatabaseSourceController(Controller);
         var source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = one.Id, Database = remote };
-        await sources.CreateAsync(source);
-        Assert.True((await sources.GetStateAsync(source.Id)).Reached);
+        await databases.CreateAsync(source);
+        Assert.True((await databases.GetStateAsync(source.Id)).Reached);
 
         // The login is given another password where it lives, and nothing gets in with the old one.
         await postgres.ExecuteAsync($"ALTER ROLE \"{rotated.Name}\" PASSWORD 'rotated-{rotated.Password}'");
         Assert.False((await Connections.GetStateAsync(one.Id)).Reached);
-        Assert.False((await sources.GetStateAsync(source.Id)).Reached);
+        Assert.False((await databases.GetStateAsync(source.Id)).Reached);
 
         var plan = await Connections.PlanApplySecretAsync("erp_reader", new SqlSecret($"rotated-{rotated.Password}"));
         // One change of the link for each connection that names the secret, and one copy for the source.
@@ -138,7 +138,7 @@ public sealed class PostgresDataConnectionTests(PostgresFixture postgres) : IAsy
 
         Assert.True((await Connections.GetStateAsync(one.Id)).Reached);
         Assert.True((await Connections.GetStateAsync(two.Id)).Reached);
-        Assert.True((await sources.GetStateAsync(source.Id)).Reached);
+        Assert.True((await databases.GetStateAsync(source.Id)).Reached);
 
         // A connection that names no secret, or another one, is left as it was.
         Assert.True((await Connections.GetStateAsync(other.Id)).Reached);

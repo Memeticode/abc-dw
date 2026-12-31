@@ -48,7 +48,7 @@ const kindClasses: Record<RevisionKind, string> = {
  * made it, when, and why. The comments the source keeps are read as they are, and none of their
  * history is kept here.
  */
-function CommentHistory({ dataset }: { dataset: Dataset }) {
+export function CommentHistory({ dataset }: { dataset: Dataset }) {
   const revisions = useQuery({
     queryKey: dataSourceKeys.datasetColumnComments(dataset.sourceId, dataset.id),
     queryFn: () => getDatasetColumnComments(dataset.sourceId, dataset.id),

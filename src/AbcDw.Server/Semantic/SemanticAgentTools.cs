@@ -29,19 +29,22 @@ internal static class SemanticAgentTools
         "taken together, such as the sales orders, and one of them is an entity, with an identity of its own. A population " +
         "goes by two IDs: a plural one for all of them (sales_orders), which is its address and what a query asks, and a " +
         "singular one for one of them (sales_order). It has entity fields, which hold a value for each entity, lead to one " +
-        "entity of a population, or lead to many: all that lead back, or those of them a filter lets in. And it has " +
-        "population fields, said of all of them together: segments its entities can be told apart by, and attributes such " +
-        "as their count. Some of them, such as the open sales orders, are no definition of their own: they are asked for " +
-        "with a filter where they are meant. A mapping says which table or view a population is read from. Through the " +
-        "mappings the data is asked in these terms: the entities of a population, and what is said of all of them, " +
-        "counted and added up by segment.");
+        "entity of a population, or lead to many: all that lead back by a relation field, or what an expression takes of " +
+        "what another such field leads to. And it has population fields, said of all of them together: segments its entities can " +
+        "be told apart by, subsets that hold some of them, such as the open sales orders, and attributes such as their " +
+        "count. A subset is said once and is taken of whichever of them are asked: all, those of a row, or those an entity " +
+        "leads to. A mapping says which table or view a population is read from. Through the mappings the data is asked in " +
+        "these terms: the entities of a population, and what is said of all of them, counted and added up by segment.");
 
     private const string ExpressionNote =
         "An expression is written as a line of text. A field is its ID, with dots on the way to a field of something it " +
         "leads to: status, customer.country. A text stands between double quotes, and other values are written as they " +
         "are: \"open\", 42, 1234.5, true, 2026-03-01. A function of semantic_functions has what it is applied to in " +
-        "brackets: equals(status, \"open\"), sum(amount), count(). There are no signs between values, since an ID may " +
-        "hold a hyphen. What is saved is a tree of pieces, each an object with 'piece', which is taken in place of the line too.";
+        "brackets: equals(status, \"open\"), multiply(quantity, unit-price). What is made of many entities says which, " +
+        "before a dot, with an operation of semantic_operations: members().count() and members().sum(amount) of the members " +
+        "at hand, where a population says something of all of them, and orders.count() or orders.where(is-open).sum(amount) " +
+        "of what a field leads to. There are no signs between values, since an ID may hold a hyphen. What is saved is a " +
+        "tree of pieces, each an object with 'piece', which is taken in place of the line too.";
 
     private static (string, JsonObject) Expressions => ("expressions", OneOf(
         "How each expression is given: 'text' for the line it is written as, or 'tree' for the tree that is saved. Left out, the tree.",
@@ -129,19 +132,23 @@ internal static class SemanticAgentTools
                     [
                         .. Named,
                         ("target", Text("The plural ID of the population whose entities the field leads to, such as sales_orders.")),
-                        ("relation", Text("The ID of the relation field of that population that leads back to this one.")),
-                        ("filter", Expression(
-                            "Which of the entities that lead back the field leads to: true or false for each of them, over the " +
-                            "fields of the population the field leads to, such as equals(status, \"open\") for the open orders of a " +
-                            "customer, greater-than(multiply(quantity, unit-price), 100) for the large lines of an order, or the " +
-                            "ID of a field of that population that is true or false, as is-discounted. Left out, the field leads " +
-                            "to all of them.")),
+                        ("relation", Text(
+                            "The ID of the relation field of that population that leads back to this one: the field then leads " +
+                            "to every entity that leads back. Give this or expression, not both.")),
+                        ("expression", Expression(
+                            "The entities the field leads to, worked out from another field of the entity that leads to many, in " +
+                            "place of a relation: all or some of what that field leads to. Some of them are taken with where and " +
+                            "a condition over the fields of one of them, as orders.where(equals(status, \"open\")) for the open " +
+                            "orders of a customer or lines.where(greater-than(multiply(quantity, unit-price), 100)) for the large " +
+                            "lines of an order, or with a subset of the population they are of, as orders.open-orders. A row " +
+                            "opens into such a field as into any other. A field has no filter: which entities it leads to is " +
+                            "said this way.")),
                     ],
                     "id",
-                    "target",
-                    "relation"),
+                    "target"),
                 "What is known about each entity as many entities of a population, such as the sales orders of a customer, or the " +
-                "open ones among them: the other side of a relation field.")),
+                "open ones among them: the other side of a relation field, which is all of them, or what an expression takes of " +
+                "another such field.")),
             ("entityFieldOrder", Texts(
                 "The IDs of the entity fields in the order they are shown in, across the three kinds: a relation field can stand " +
                 "between two attribute fields. Only entity fields, each once. A field left out comes after those listed. Left " +
@@ -164,31 +171,56 @@ internal static class SemanticAgentTools
                     ],
                     "id"),
                 "What each entity has that all of them can be told apart by.")),
+            ("populationSubsetFields", ListOf(
+                Thing(
+                    null,
+                    [
+                        .. Named,
+                        ("target", Text("The plural ID of the population whose entities the subset holds, which is the population that declares it.")),
+                        ("expression", Expression(
+                            "Which of the members at hand the subset holds: it starts from members(), which stands for them, and " +
+                            "takes those a condition about one of them holds for, as members().where(is-open) or " +
+                            "members().where(greater-than(amount, 100)), or some of another subset, as " +
+                            "members().open-orders.where(is-overdue). It is taken of whichever members are asked, so it never " +
+                            "brings back one that was left out before it.")),
+                    ],
+                    "id",
+                    "target",
+                    "expression"),
+                "Some of the entities, each said once under an ID that no segment or attribute of the population has, such as the " +
+                "open orders among the sales orders. Keep the ones a population has when changing it: what a definition leaves " +
+                "out, the population has no longer. What the population says of all its members is asked of a subset by " +
+                "writing it after the subset: members().open-orders.total-amount, or orders.open-orders.total-amount for the " +
+                "orders a field leads to.")),
             ("populationAttributeFields", ListOf(
                 Thing(
                     null,
                     [
                         .. Named, Kind, FormsOf,
                         ("expression", Expression(
-                            "How the value is worked out for all the members together, such as the sum of an amount. A query " +
-                            "works it out from the data where it is count(), or a sum, average, minimum, or maximum of " +
-                            "something each member has, which can be a number that is worked out, as " +
-                            "sum(multiply(quantity, unit-price)), or a field worked out as the way to what is said of the " +
-                            "entities it leads to: sum(spend), where the spend of a customer is sales_orders.total-amount. It " +
-                            "can also calculate with several of those, with stated values, and with other attributes of the " +
-                            "same population by their IDs, or compare them: subtract(sum(gross-amount), sum(discount-amount)), " +
+                            "How the value is worked out for all the members together, such as the sum of an amount. It " +
+                            "says which members it is made of: members() stands for whichever are asked, so their count is " +
+                            "members().count(), and a sum, average, minimum, or maximum is of something each member has, as " +
+                            "members().sum(amount), which can be a number that is worked out, as " +
+                            "members().sum(multiply(quantity, unit-price)), or a field worked out as the way to what is said " +
+                            "of the entities it leads to: members().sum(spend), where the spend of a customer is " +
+                            "sales_orders.total-amount. Some of the members are taken first with where or with a subset: " +
+                            "members().where(is-open).count(), members().open-orders.total-amount. It can also calculate " +
+                            "with several of those, with stated values, and with other attributes of the same population by " +
+                            "their bare IDs, or compare them: " +
+                            "subtract(members().sum(gross-amount), members().sum(discount-amount)), " +
                             "divide(total-amount, order-count), greater-than(order-count, 100). A field of the entity stands " +
-                            "only inside sum, average, minimum, or maximum: what each member has is made one of first. " +
+                            "only between the brackets of an operation: what each member has is made one of first. " +
                             "It is worked out over whichever members are asked: all of them, those of a row, or those a " +
-                            "filter lets in, every sum in it over the same ones. Left out, nothing says how it is worked out, " +
-                            "and a query cannot read it.")),
+                            "filter lets in, every piece of it over the same ones. Left out, nothing says how it is worked " +
+                            "out, and a query cannot read it.")),
                     ],
                     "id",
                     "kind"),
                 "What is known about all the entities together, as a value.")),
             ("populationFieldOrder", Texts(
-                "The IDs of the population fields in the order they are shown in, across segments and attributes, each once. A " +
-                "field left out comes after those listed.")),
+                "The IDs of the population fields in the order they are shown in, across segments, subsets, and attributes, each " +
+                "once. A field left out comes after those listed.")),
         ],
         "singularId",
         "pluralId",
@@ -244,6 +276,7 @@ internal static class SemanticAgentTools
         },
 
         Reads("semantic_functions", "/semantic/functions", "Lists the functions an expression can apply, each with what it does and whether it makes one of many.", Takes([])),
+        Reads("semantic_operations", "/semantic/operations", "Lists what an expression can do with many entities, written after them with a dot, as in members().count() or orders.where(is-open): each with how it is written and what it does.", Takes([])),
 
         Reads("semantic_population_history", "/semantic/populations/{id}/history", "Reads what was done to a population, the latest first, with who, when, and why, and its definition after each time.", Takes([Id("population"), Expressions], "id")),
         Reads("semantic_population_mapping_history", "/semantic/populations/{id}/mapping/history", "Reads what was done to the mapping of a population, the latest first.", Takes([Id("population")], "id")),
@@ -265,7 +298,8 @@ internal static class SemanticAgentTools
                         "through a field that leads to many entities, to what their population says of all of them, over the ones each " +
                         "row leads to, such as sales_orders.order-count or sales_orders.total-amount: one value for the row, a count of 0 where " +
                         "it leads to none, and nothing for what they come to there. A field that is worked out as such a way is asked for by its own ID. An " +
-                        "aggregate node has 'segments', each {\"id\", \"segment\"}, and 'attributes', each {\"id\", \"attribute\"}. " +
+                        "aggregate node has 'segments', each {\"id\", \"segment\"}, 'attributes', each {\"id\", \"attribute\"}, and " +
+                        "'subsets', each {\"id\", \"subset\"}, which count how many of the members of a row a subset of the population holds. " +
                         "Either can say 'filter', a condition on one member written as an expression, such as " +
                         "and(equals(status, \"open\"), contains(customer.name, \"acme\")) or greater-than(sales_orders.total-amount, 100), " +
                         "which is how some of the entities of a population are asked for, and 'sorts', each {\"output\", \"direction\"} " +

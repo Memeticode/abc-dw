@@ -375,7 +375,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     return Alone();
                 }
 
-                // What the row leads to through the field: the one entity, or the many that lead back and meet the filter of the field.
+                // What the row leads to through the field: the one entity, or the many the field leads to.
                 return new() { Entity = target, Start = new(above.Node.Id, via.Through) };
 
             default:
@@ -499,6 +499,13 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     }
 
     /// <summary>
+    /// Whether what a population says of all its members is how many there are, of all of
+    /// them or of those an expression takes: a number whichever members are asked, zero where
+    /// there are none.
+    /// </summary>
+    private static bool IsCount(Expression? expression) => expression is OperationExpression { Operation: "count" };
+
+    /// <summary>
     /// What a field of a member comes to when it is what is said of the members the member
     /// itself leads to: the way goes through a field of its entity that leads to many entities,
     /// straight away or once the expressions that work fields out as a way are followed. Null
@@ -518,7 +525,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             return null;
         }
 
-        isCount = attribute.Expression is FunctionExpression { Function: "count", Arguments.Count: 0 };
+        isCount = IsCount(attribute.Expression);
         return new()
         {
             Through = through,
@@ -540,11 +547,11 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     {
         var id = node.Id;
         var segments = new List<string>();
-        if (node.Segments.Count == 0 && node.Attributes.Count == 0 && node.Calculations.Count == 0)
+        if (node.Segments.Count == 0 && node.Attributes.Count == 0 && node.Calculations.Count == 0 && node.Subsets.Count == 0)
         {
             Fail(
                 QueryErrorCode.NoOutputs, path, id,
-                $"Node '{id}' shows nothing of its population. Ask for a segment, an attribute, or a calculation.");
+                $"Node '{id}' shows nothing of its population. Ask for a segment, an attribute, a calculation, or a subset.");
         }
 
         for (var at = 0; at < node.Segments.Count; at++)
@@ -611,7 +618,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             Forms = field.Forms,
 
             // A count is a number whatever it counts, also when it counts nothing. Anything else can come to nothing.
-            Nullable = field.Expression is not FunctionExpression { Function: "count", Arguments.Count: 0 },
+            Nullable = !IsCount(field.Expression),
             Measure = measure,
         };
 
@@ -698,6 +705,48 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     // A share may have a fraction whatever is divided, and is nothing where there is nothing to divide by.
                     columns.Add(new() { Id = calculation.Id, Kind = ValueKind.Number, Nullable = true, Divide = parts });
                 }
+            }
+        }
+
+        // A subset is asked for how many of the members of the row it holds: a number whatever it holds, zero for none.
+        for (var at = 0; at < node.Subsets.Count; at++)
+        {
+            var subset = node.Subsets[at];
+            var where = $"{path}.subsets[{at}]";
+            if (subset is null)
+            {
+                Fail(QueryErrorCode.MissingProperty, where, id, $"A subset of node '{id}' is missing.");
+                continue;
+            }
+
+            var named = output(subset.Id, $"{where}.id");
+            if (asked is null)
+            {
+                continue;
+            }
+
+            if (subset.Subset is null || asked.FindSubset(subset.Subset) is null)
+            {
+                Fail(
+                    QueryErrorCode.UnknownSubset, $"{where}.subset", id,
+                    $"Node '{id}' asks for subset '{subset.Subset}', which {asked.Reference.InWords} does not have." +
+                    (subset.Subset is not null && asked.FindAttribute(subset.Subset) is not null
+                        ? " It has an attribute of that ID, which is asked for among the attributes."
+                        : subset.Subset is not null && asked.FindSegment(subset.Subset) is not null
+                            ? " It has a segment of that ID, which is asked for among the segments."
+                            : ""));
+                continue;
+            }
+
+            if (named && rowMembers is not null)
+            {
+                columns.Add(new()
+                {
+                    Id = subset.Id,
+                    Kind = ValueKind.Integer,
+                    Nullable = false,
+                    Subset = new(subset.Subset, asked.Reference, rowMembers),
+                });
             }
         }
     }

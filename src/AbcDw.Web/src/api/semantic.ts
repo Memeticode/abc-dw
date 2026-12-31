@@ -1,7 +1,7 @@
 import { api, ApiError } from './client'
 
 // The semantic layer endpoints of the API, with the shapes they take and return. An expression
-// is asked for and sent as a line of text, such as `sum(amount)`, never as its tree.
+// is asked for and sent as a line of text, such as `members().sum(amount)`, never as its tree.
 
 /** The kind of a value. */
 export type ValueKind = 'text' | 'integer' | 'number' | 'boolean' | 'date' | 'dateTime' | 'json'
@@ -35,17 +35,18 @@ export interface EntityRelationField extends Named {
 }
 
 /**
- * A field that leads to many entities of a population: the other side of a relation field.
- * It leads to all that lead back, or to those of them its filter lets in, such as the open
- * orders of a customer.
+ * A field that leads to many entities of a population. It has one source. As the other side
+ * of a relation field it leads to all that lead back. Worked out by a formula, it leads to all
+ * or some of what another such field leads to, such as `orders.open-orders` or
+ * `orders.where(is-open)` for the open orders of a customer.
  */
 export interface EntityPopulationField extends Named {
   /** The plural ID of the population whose entities it leads to, such as `sales_orders`. */
   target: string
-  /** The relation field of those entities that leads back. */
-  relation: string
-  /** Which of them it leads to, as a formula that is true or false for each. Left out, all of them. */
-  filter?: string
+  /** The relation field of those entities that leads back. Left out where a formula works the field out. */
+  relation?: string
+  /** The entities it leads to, taken of another field that leads to many, as a line of text. Left out where a relation field leads back. */
+  expression?: string
 }
 
 /**
@@ -78,14 +79,24 @@ export interface Population {
    */
   entityFieldOrder?: string[]
   /**
-   * What is said of all of them together: the segments they are told apart by, and the
-   * attributes that are worked out over them. Each is worked out over whichever of them are
-   * asked: all, those of a row, or those a filter lets in.
+   * What is said of all of them together: the segments they are told apart by, the subsets
+   * that hold some of them, and the attributes that are worked out over them. Each is worked
+   * out over whichever of them are asked: all, those of a row, or those a filter lets in.
    */
   populationSegmentFields: PopulationSegmentField[]
+  /** Some of them, each said once. Left out where there is none. */
+  populationSubsetFields?: PopulationSubsetField[]
   populationAttributeFields: PopulationAttributeField[]
-  /** The IDs of the population fields in the order they are shown in, across segments and attributes. Left out, segments come first. */
+  /** The IDs of the population fields in the order they are shown in, across segments, subsets, and attributes. Left out, segments come first. */
   populationFieldOrder?: string[]
+}
+
+/** Some of the entities of a population, said once and taken of whichever of them are asked: the open orders among the orders. */
+export interface PopulationSubsetField extends Named {
+  /** The plural ID of the population whose entities it holds, which is the one that declares it. */
+  target: string
+  /** Which of the members at hand it holds, as a line of text, such as `members().where(is-open)`. */
+  expression: string
 }
 
 /** Something the entities of a population are told apart by: a value, or an entity of a population. */
@@ -248,12 +259,21 @@ export interface ExpressionFunction {
   isOfMany: boolean
 }
 
+/** Something an expression can do with many entities, written after them with a dot, as in `members().count()`. */
+export interface ExpressionOperation {
+  id: string
+  /** How it is written, with a word for what stands between its brackets: `where(condition)`, `count()`. */
+  written: string
+  does: string
+}
+
 /** Which history is asked for: that of a definition, or that of its mapping. */
 export type HistoryOf = 'population' | 'populationMapping'
 
 export const semanticKeys = {
   layer: ['semantic'] as const,
   functions: ['semantic', 'functions'] as const,
+  operations: ['semantic', 'operations'] as const,
   history: (of: HistoryOf, id: string) => ['semantic', 'history', of, id] as const,
   members: (asked: MemberListRequest, offset: number, limit: number) => ['semantic', 'members', asked, offset, limit] as const,
   said: (source: PopulationRef, query: unknown) => ['semantic', 'said', source, query] as const,
@@ -276,6 +296,8 @@ export const pluralLabelOf = (population: Pick<Population, 'pluralId' | 'pluralN
 export const getSemanticLayer = () => api.get<SemanticLayer>('/semantic?expressions=text')
 
 export const listExpressionFunctions = () => api.get<ExpressionFunction[]>('/semantic/functions')
+
+export const listExpressionOperations = () => api.get<ExpressionOperation[]>('/semantic/operations')
 
 const populationPath = (pluralId: string) => `/semantic/populations/${encodeURIComponent(pluralId)}`
 const why = (comment: string) => (comment.trim() === '' ? undefined : comment.trim())

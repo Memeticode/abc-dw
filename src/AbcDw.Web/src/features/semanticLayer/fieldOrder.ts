@@ -5,13 +5,14 @@ import type {
   Population,
   PopulationAttributeField,
   PopulationSegmentField,
+  PopulationSubsetField,
 } from '../../api/semantic'
 
 // The order the fields of a population are shown in. A population keeps its entity fields in
 // a list for each type, and says the order across them with the IDs in a row, so that a
 // relation field can stand between two attribute fields. The same goes for what it says of
-// all its entities: its segments and its attributes. Every place that lists fields reads them
-// through here.
+// all its entities: its segments, its subsets, and its attributes. Every place that lists
+// fields reads them through here.
 
 /** A field of an entity, with which type of field it is. */
 export type EntityField =
@@ -20,7 +21,11 @@ export type EntityField =
   | ({ type: 'population' } & EntityPopulationField)
 
 /** A field a population says of all its entities, with which type of field it is. */
-export type SaidField = ({ type: 'segment' } & PopulationSegmentField) | ({ type: 'attribute' } & PopulationAttributeField)
+export type SaidField =
+  | ({ type: 'segment' } & PopulationSegmentField)
+  | ({ type: 'subset' } & PopulationSubsetField)
+  | ({ type: 'attribute' } & PopulationAttributeField)
+
 
 /** Fields in the order that is named. One the order leaves out comes after those it lists, where it stood. */
 export function inOrder<T extends { id: string }>(fields: T[], order: string[] | undefined): T[] {
@@ -50,6 +55,7 @@ export function saidFieldsOf(population: Population): SaidField[] {
   return inOrder<SaidField>(
     [
       ...population.populationSegmentFields.map((field) => ({ type: 'segment' as const, ...field })),
+      ...(population.populationSubsetFields ?? []).map((field) => ({ type: 'subset' as const, ...field })),
       ...population.populationAttributeFields.map((field) => ({ type: 'attribute' as const, ...field })),
     ],
     population.populationFieldOrder,

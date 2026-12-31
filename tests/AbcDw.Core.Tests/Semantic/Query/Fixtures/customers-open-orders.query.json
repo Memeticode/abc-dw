@@ -1,0 +1,107 @@
+{
+  "root": {
+    "id": "customers",
+    "kind": "members",
+    "source": {
+      "population": "customers"
+    },
+    "fields": [
+      {
+        "id": "name",
+        "path": "name"
+      },
+      {
+        "id": "orders",
+        "path": "order-count"
+      },
+      {
+        "id": "spend",
+        "path": "spend"
+      },
+      {
+        "id": "average",
+        "path": "average-amount"
+      },
+      {
+        "id": "open",
+        "path": "open-count"
+      },
+      {
+        "id": "open-spend",
+        "path": "open-spend"
+      },
+      {
+        "id": "at-once",
+        "path": "open-spend-at-once"
+      },
+      {
+        "id": "rate",
+        "path": "open-rate"
+      },
+      {
+        "id": "rate-of-open",
+        "path": "open-rate-of-open"
+      },
+      {
+        "id": "overdue",
+        "path": "overdue-open-amount"
+      },
+      {
+        "id": "tickets",
+        "path": "ticket-count"
+      },
+      {
+        "id": "urgent",
+        "path": "urgent-tickets"
+      }
+    ],
+    "children": [
+      {
+        "scope": "related",
+        "through": "open-orders",
+        "node": {
+          "id": "open-orders",
+          "kind": "members",
+          "source": {
+            "population": "orders"
+          },
+          "fields": [
+            {
+              "id": "id",
+              "path": "id"
+            },
+            {
+              "id": "status",
+              "path": "status"
+            },
+            {
+              "id": "amount",
+              "path": "amount"
+            }
+          ]
+        }
+      },
+      {
+        "scope": "related",
+        "through": "overdue-open-orders",
+        "node": {
+          "id": "overdue-open",
+          "kind": "members",
+          "source": {
+            "population": "orders"
+          },
+          "fields": [
+            {
+              "id": "id",
+              "path": "id"
+            },
+            {
+              "id": "amount",
+              "path": "amount"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -71,7 +71,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
         await Engine.RunSqlAsync(Controller, $"GRANT SELECT ON reference.{calls.Name} TO abcdw_consumer");
 
         var source = new DataSource { Id = Unique("crm") };
-        await new DataSourceController(Controller).CreateAsync(source);
+        await new DatabaseSourceController(Controller).CreateAsync(source);
         var landed = Unique("landed");
         var peopleTable = new SqlObjectName(landed, "party");
         await Controller.ExecuteAsync(new CreateSchemaCommand(landed));
@@ -93,7 +93,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                     call.Id, call.Status, 10m * call.Id, new DateOnly(2026, 3, (int)call.Id), places.IndexOf((call.Country, call.State)) + 1,
                 })
                 .ToArray());
-        await new DataSourceController(Controller).RegisterAsync(
+        await new DatabaseSourceController(Controller).RegisterAsync(
             source.Id, "party", peopleTable, [new("party_key"), new("full_name"), new("nation"), new("region")]);
         var people = SourceDataset.RelationOf(source.Id, "party");
 
@@ -627,9 +627,9 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             PopulationAttributeFields =
             [
                 .. CallFixture.Calls.PopulationAttributeFields,
-                new() { Id = "total-duration", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("duration")) },
-                new() { Id = "longest", Kind = ValueKind.Number, Expression = CallFixture.Apply("maximum", CallFixture.Field("duration")) },
-                new() { Id = "first-placed", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
+                new() { Id = "total-duration", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("duration")) },
+                new() { Id = "longest", Kind = ValueKind.Number, Expression = CallFixture.Members("maximum", CallFixture.Field("duration")) },
+                new() { Id = "first-placed", Kind = ValueKind.Date, Expression = CallFixture.Members("minimum", CallFixture.Field("placed-on")) },
             ],
         });
         const string lengths =
@@ -984,7 +984,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                 new() { Id = "amount", Kind = ValueKind.Number },
             ],
             KeyFields = ["order-number", "line-number"],
-            PopulationAttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) }],
+            PopulationAttributeFields = [new() { Id = "total", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("amount")) }],
         });
         var lines = new SqlObjectName("reference", Unique("line"));
         await Engine.RunSqlAsync(
@@ -1051,8 +1051,8 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
             PopulationSegmentFields = [new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") }],
             PopulationAttributeFields =
             [
-                new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") },
-                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Apply("sum", CallFixture.Field("amount")) },
+                new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+                new() { Id = "total-amount", Kind = ValueKind.Number, Expression = CallFixture.Members("sum", CallFixture.Field("amount")) },
             ],
         });
         await Semantic.SaveAsync(new Population
@@ -1459,7 +1459,7 @@ public abstract class SemanticQueryContractTests(SqlEngineFixture engine) : Sema
                 new() { Id = "status", Kind = ValueKind.Text, Expression = CallFixture.Field("status") },
                 Worked("half", CallFixture.Apply("ntile", CallFixture.Field("amount"), CallFixture.Value(ValueKind.Integer, "2"))),
             ],
-            PopulationAttributeFields = [new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+            PopulationAttributeFields = [new() { Id = "order-count", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
         });
         const string halves =
             """

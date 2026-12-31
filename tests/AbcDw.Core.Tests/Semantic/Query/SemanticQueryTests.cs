@@ -373,7 +373,7 @@ public sealed class SemanticQueryTests
         Assert.Null(Column(orders, "buyer").Kind);
         Assert.Equal(("customer", true), (Column(orders, "buyer").Entity, Column(orders, "buyer").Nullable));
 
-        // Another field leads to some of them: the open orders of the customer, by the filter the field carries.
+        // Another field leads to some of them: the open orders of the customer, which its expression takes of the orders.
         Assert.Equal((QueryChildScope.Related, "open-orders"), (customers.Children[1].Scope, customers.Children[1].Through));
         Assert.Equal(("order", new QueryStart("customers", "open-orders")), (open.Entity, open.Members.Start));
         Assert.Empty(open.Members.Filters);
@@ -582,10 +582,54 @@ public sealed class SemanticQueryTests
                 "Field 'past' of node 'customers' cannot be read. The path 'orders.order-count.digits' goes on after field " +
                 "'order-count' of population 'orders'. What a population says of all its members is where " +
                 "a path ends.",
-                "Field 'second' of node 'customers' cannot be read. The path 'orders.customer.name' goes on after field 'customer' of " +
-                "population 'orders'. What a population says of all its members is where a path ends.",
+                "Field 'second' of node 'customers' cannot be read. 'customer' is a field of each entity of population 'orders', and " +
+                "what stands before it gives many of them, so it has no one value there. Go on to something population 'orders' " +
+                "says of all its members. Going on from many entities to what each of them leads to is not something an " +
+                "expression does yet. (At character 8.)",
             ],
             errors.Select(error => error.Message));
+    }
+
+    [Fact]
+    public void ARowOpensIntoTheEntitiesAFieldLeadsToByAnExpressionAsIntoThoseOfAnyOtherSuchField()
+    {
+        // The large orders of a customer are what a condition takes of its orders: a field with an expression in
+        // place of a relation field that leads back.
+        var customers = QueryFixtures.Spending.Populations[0] with
+        {
+            EntityPopulationFields =
+            [
+                .. QueryFixtures.Spending.Populations[0].EntityPopulationFields,
+                new() { Id = "large-orders", Target = "orders", Expression = ExpressionText.Read("orders.where(greater-than(amount, 100))") },
+            ],
+        };
+        var model = new SemanticModel { Populations = [customers, QueryFixtures.Spending.Populations[1]] };
+        model.Check();
+        static string Opening(string source) => OfCustomers(
+            $$"""
+            "fields": [{ "id": "name", "path": "name" }, { "id": "large", "path": "large-orders.order-count" }],
+            "children": [{ "scope": "related", "through": "large-orders", "node": {
+              "id": "theirs", "kind": "members", "source": { "population": "{{source}}" }, "fields": [{ "id": "id", "path": "id" }] } }]
+            """);
+
+        var description = QueryFixtures.Parse(Opening("orders")).Describe(model);
+
+        // What a customer has of them is one value of the customer, and a row opens into them: orders, from that row.
+        Assert.True(description.IsValid);
+        var large = description.Root!.Columns[1];
+        Assert.Equal(ValueKind.Integer, large.Kind);
+        Assert.Equal(("large-orders", "order-count", "order"), (large.Related!.Through, large.Related.Attribute, large.Related.Members.Entity));
+        var child = Assert.Single(description.Root.Children);
+        Assert.Equal((QueryChildScope.Related, "large-orders"), (child.Scope, child.Through));
+        Assert.Equal(("order", new QueryStart("customers", "large-orders")), (child.Node.Members.Entity, child.Node.Members.Start));
+
+        // They are orders and nothing else, so a node that asks the customers there is refused as under any field.
+        var error = Assert.Single(QueryFixtures.Parse(Opening("customers")).Describe(model).Errors);
+        Assert.Equal((QueryErrorCode.IncompatibleChildSource, "$.root.children[0].node.source", "theirs"), (error.Code, error.Path, error.Node));
+        Assert.Equal(
+            "Node 'theirs' follows field 'large-orders' of entity 'customer', which leads to entity 'order', and asks population " +
+            "'customers', whose entities go by 'customer'.",
+            error.Message);
     }
 
     [Fact]
@@ -907,8 +951,16 @@ public sealed class SemanticQueryTests
             Faults(OfCalls($$""" "filter": "{{filter}}", "attributes": [{ "id": "n", "attribute": "total-calls" }] """), QueryFixtures.Calls);
 
         Assert.Equal([(QueryErrorCode.FilterNotBoolean, "$.root.filter", "calls")], With("duration"));
-        Assert.Equal([(QueryErrorCode.FilterNotBoolean, "$.root.filter", "calls")], With("greater-than(count(), 10)"));
         Assert.Equal([(QueryErrorCode.FilterNotBoolean, "$.root.filter", "calls")], With("person"));
+
+        // Nothing of all the members together stands in it: a filter is about one member, where there are no members at hand.
+        Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("greater-than(members().count(), 10)"));
+        Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("greater-than(count(), 10)"));
+        Assert.Equal(
+            "The filter of node 'calls' cannot be read. members() stands for the members a population says something of, in the " +
+            "expression of an attribute or of a subset. This expression is about one entity of population 'calls'. (At character 14.)",
+            QueryFixtures.Parse(OfCalls(""" "filter": "greater-than(members().count(), 10)", "attributes": [{ "id": "n", "attribute": "total-calls" }] """))
+                .Describe(QueryFixtures.Calls).Errors[0].Message);
         Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("equals(state, 5)"));
         Assert.Equal([(QueryErrorCode.InvalidFilter, "$.root.filter", "calls")], With("longer-than(duration, 5)"));
 
@@ -1064,7 +1116,7 @@ public sealed class SemanticQueryTests
                 PopulationAttributeFields =
                 [
                     .. CallFixture.Calls.PopulationAttributeFields,
-                    new() { Id = "first-call", Kind = ValueKind.Date, Expression = CallFixture.Apply("minimum", CallFixture.Field("placed-on")) },
+                    new() { Id = "first-call", Kind = ValueKind.Date, Expression = CallFixture.Members("minimum", CallFixture.Field("placed-on")) },
                     new() { Id = "top-durations", Kind = ValueKind.Number, Forms = [ValueForm.List] },
                 ],
             });
@@ -1119,7 +1171,7 @@ public sealed class SemanticQueryTests
         const string at = "$.root.calculations[0].measure.filter";
 
         Assert.Equal([(QueryErrorCode.FilterNotBoolean, at, "calls")], With("duration"));
-        Assert.Equal([(QueryErrorCode.FilterNotBoolean, at, "calls")], With("greater-than(count(), 10)"));
+        Assert.Equal([(QueryErrorCode.InvalidFilter, at, "calls")], With("greater-than(members().count(), 10)"));
         Assert.Equal([(QueryErrorCode.InvalidFilter, at, "calls")], With("equals(state, 5)"));
         Assert.Equal([(QueryErrorCode.InvalidFilter, at, "calls")], With("equals(decile(duration), 10)"));
 

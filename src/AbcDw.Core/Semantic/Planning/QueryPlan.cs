@@ -188,10 +188,13 @@ public sealed class PlannedOutput
 /// </remarks>
 public sealed class PlannedMeasure : PlannedExpression
 {
-    /// <summary>The ID of the attribute whose expression it is, or is a piece of.</summary>
-    public required string Attribute { get; init; }
+    /// <summary>The ID of the attribute whose expression it is, or is a piece of. Null for the count of a subset, which no attribute says.</summary>
+    public string? Attribute { get; init; }
 
-    /// <summary>The population that declares the attribute, which is where its expression is.</summary>
+    /// <summary>The ID of the subset it counts the members of, where the query asked a subset for how many it holds. Null for an attribute.</summary>
+    public string? Subset { get; init; }
+
+    /// <summary>The population that declares the attribute or the subset, which is where its expression is.</summary>
     public required PopulationRef DeclaredBy { get; init; }
 
     /// <summary>Whether it is a piece of the attribute's expression, which is worked out from more than this. Otherwise it is the attribute.</summary>

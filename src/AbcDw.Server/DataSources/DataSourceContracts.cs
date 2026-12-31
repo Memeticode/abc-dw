@@ -86,8 +86,18 @@ public sealed record DataSourceDto(
 /// <c>/</c> between them, such as <c>exports/2026</c>, or empty text for the connection's
 /// directory itself. Left out for every other source.
 /// </param>
+/// <param name="Files">
+/// For a source of files, which files of the directory it reads and how. A source that names a
+/// directory is a source of files, and is made with this or not at all. Left out for every
+/// other source.
+/// </param>
 public sealed record CreateDataSourceRequest(
-    string? Id, string? ConnectionId = null, string? Database = null, string? Description = null, string? Directory = null);
+    string? Id,
+    string? ConnectionId = null,
+    string? Database = null,
+    string? Description = null,
+    string? Directory = null,
+    FileSourceRequest? Files = null);
 
 /// <summary>The request to register several relations of a data source at once.</summary>
 /// <param name="Relations">

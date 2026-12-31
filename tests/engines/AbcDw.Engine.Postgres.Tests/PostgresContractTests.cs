@@ -41,7 +41,7 @@ public sealed class PostgresBulkInsertTests(PostgresFixture postgres) : BulkInse
 
 public sealed class PostgresDirectoryConnectionTests(PostgresFixture postgres) : DirectoryConnectionContractTests(postgres);
 
-public sealed class PostgresFileDatasetTests(PostgresFixture postgres) : FileDatasetContractTests(postgres);
+public sealed class PostgresFileSourceTests(PostgresFixture postgres) : FileSourceContractTests(postgres);
 
 public sealed class PostgresRowKeyTests(PostgresFixture postgres) : RowKeyContractTests(postgres);
 
@@ -164,6 +164,8 @@ public sealed class PostgresSemanticQueryTests(PostgresFixture postgres) : Seman
 public sealed class PostgresRelatedPopulationTests(PostgresFixture postgres) : RelatedPopulationContractTests(postgres);
 
 public sealed class PostgresScalarExpressionTests(PostgresFixture postgres) : ScalarExpressionContractTests(postgres);
+
+public sealed class PostgresPopulationExpressionTests(PostgresFixture postgres) : PopulationExpressionContractTests(postgres);
 
 public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);
 

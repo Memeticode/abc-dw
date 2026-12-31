@@ -64,7 +64,7 @@ public sealed class SemanticQueryDocumentTests
 
         Assert.Equal(
             "Node 'calls' is aggregate, and says 'fields', which only a node of members says. An aggregate node says segments, " +
-            "attributes, and calculations.",
+            "attributes, calculations, and subsets.",
             Message($$"""{ "root": { "id": "calls", "kind": "aggregate", {{OfAllCalls}}, {{Fields}} } }"""));
         Assert.Equal(
             "Node 'calls' does not say 'limit'. It says: id, kind, source, filter, sorts, children, fields.",

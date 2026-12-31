@@ -9,8 +9,8 @@ import { formsOf, formsWord, kindWord, offeredForms, valueKinds } from './words'
 // field, what does not fit a cell on lines of their own under it, and a button that adds a
 // field. A field says what it is and where it comes from in the same row: the column of the
 // dataset it is read from, or the formula that works it out. The form of a population has one
-// table for the fields of each entity and one for what it says of all of them, where each row
-// chooses its type and can be moved up and down.
+// table for the fields of each entity and one for what it says of all of them, its segments,
+// subsets, and attributes, where each row chooses its type and can be moved up and down.
 
 /** The dataset a form reads from: its columns, and whether one is chosen at all. */
 export interface Reading {
@@ -224,22 +224,19 @@ function Expression({
   placeholder,
   span,
   onChange,
-  label = 'Formula',
 }: {
   value: string
   what: string
   placeholder: string
   span: number
   onChange: (value: string) => void
-  /** What the formula is of the field: the formula that works it out, or the filter that says which entities it leads to. */
-  label?: 'Formula' | 'Filter'
 }) {
   return (
-    <Line label={label} span={span}>
+    <Line label="Formula" span={span}>
       <input
         type="text"
         className="mono"
-        aria-label={`${label} of ${what}`}
+        aria-label={`Formula of ${what}`}
         placeholder={placeholder}
         value={value}
         autoComplete="off"
@@ -308,6 +305,12 @@ function changing<T extends Draft>(drafts: T[], onChange: (drafts: T[]) => void)
   }
 }
 
+/**
+ * What stands for a formula in the choice of the relation field that leads back to a population
+ * field. It is no ID, which holds no sign, so it is none of the relation fields beside it.
+ */
+const byFormula = '='
+
 const entityFieldTypes: { type: EntityFieldType; label: string }[] = [
   { type: 'attribute', label: 'Attribute' },
   { type: 'relation', label: 'Relation' },
@@ -321,8 +324,9 @@ const entityFieldTypes: { type: EntityFieldType; label: string }[] = [
  * leads to one entity of a population and is read from the column that holds its key, which
  * links it to the dataset of that population. A population leads to many entities of a
  * population, each of which leads back through a relation field of its own, and has no
- * column: it is linked to the dataset of that population. A filter says which of them it
- * leads to, and left empty it leads to all of them.
+ * column: it is linked to the dataset of that population, and leads to all of them. In place
+ * of a relation field that leads back, a formula says which entities it leads to: all or
+ * some of what another population field leads to.
  */
 export function EntityFieldDrafts({
   drafts,
@@ -358,7 +362,7 @@ export function EntityFieldDrafts({
   return (
     <Drafts
       legend="Entity fields"
-      hint="What is known of each one. An attribute is a value, read from a column of the dataset or worked out by a formula. A relation leads to one entity of a population, such as the customer of an order: its column holds the key of that one. A population leads to many entities of a population, such as the orders of a customer, or with a filter to some of them, such as the open orders. Tick Key for what tells one from another: a key field is read from a column. The arrows move a field up and down."
+      hint="What is known of each one. An attribute is a value, read from a column of the dataset or worked out by a formula. A relation leads to one entity of a population, such as the customer of an order: its column holds the key of that one. A population leads to many entities of a population, such as the orders of a customer, or by a formula to some of what another such field leads to, such as the open orders, written orders.where(is-open). Tick Key for what tells one from another: a key field is read from a column. The arrows move a field up and down."
       none="It has no field yet."
       addLabel="Add field"
       onAdd={() => onChange([...drafts, blankEntityField()])}
@@ -459,10 +463,12 @@ export function EntityFieldDrafts({
                 {draft.type === 'population' ? (
                   <Chooser
                     label={`Relation field that leads back to ${what}`}
-                    value={draft.relation}
-                    choices={relationsOf(draft.target)}
+                    value={draft.byFormula ? byFormula : draft.relation}
+                    choices={[...relationsOf(draft.target), { id: byFormula, label: 'A formula' }]}
                     none="Led back by…"
-                    onChoose={(relation) => change({ relation })}
+                    onChoose={(chosen) =>
+                      change(chosen === byFormula ? { byFormula: true, relation: '' } : { byFormula: false, relation: chosen })
+                    }
                   />
                 ) : notRead === null ? (
                   <Column what={what} value={draft.column} reading={reading} onChoose={(column) => change({ column })} />
@@ -488,17 +494,16 @@ export function EntityFieldDrafts({
             )}
             {draft.type === 'population' && draft.target !== '' && (
               <Note label="Linked to" span={span}>
-                {linkedBack(draft.target, draft.relation)}
+                {linkedBack(draft.target, draft.byFormula ? '' : draft.relation)}
               </Note>
             )}
-            {draft.type === 'population' && (
+            {draft.type === 'population' && draft.byFormula && (
               <Expression
-                label="Filter"
-                value={draft.filter}
+                value={draft.expression}
                 what={what}
-                placeholder={'Which of them it leads to, such as equals(status, "open"). Left empty, it leads to all of them.'}
+                placeholder={'Which entities it leads to, taken of another field that leads to many, such as orders.where(equals(status, "open")) or orders.open-orders.'}
                 span={span}
-                onChange={(filter) => change({ filter })}
+                onChange={(expression) => change({ expression })}
               />
             )}
             <Description draft={draft} what={what} span={span} update={change} />
@@ -511,15 +516,17 @@ export function EntityFieldDrafts({
 
 const saidFieldTypes: { type: SaidFieldType; label: string }[] = [
   { type: 'segment', label: 'Segment' },
+  { type: 'subset', label: 'Subset' },
   { type: 'attribute', label: 'Attribute' },
 ]
 
 /**
- * What a population says of all its entities together, of both types in one table, in the
+ * What a population says of all its entities together, of every type in one table, in the
  * order it is shown in. A segment is what they are told apart by: a field of each one, or a
- * formula over its fields. An attribute is a value worked out over them, such as how many
- * there are. Each is worked out over whichever of them are asked: all, those of a row, or
- * those a filter lets in. They have no column: a formula works each out.
+ * formula over its fields. A subset is some of them, such as the open ones, said once and
+ * taken of whichever of them are asked. An attribute is a value worked out over them, such as
+ * how many there are. Each is worked out over whichever of them are asked: all, those of a
+ * row, or those a filter lets in. They have no column: a formula works each out.
  */
 export function SaidDrafts({
   drafts,
@@ -538,7 +545,7 @@ export function SaidDrafts({
   return (
     <Drafts
       legend="Population fields"
-      hint="What is said of all of them together. A segment is what they are told apart by, such as the status of an order: its formula says what each one has for it, which can be a part of a date or where it ranks among the others, as decile(amount) does. An attribute is a value worked out over them, such as count() or sum(amount), or a formula of such values, as divide(total-amount, order-count) is."
+      hint="What is said of all of them together. A segment is what they are told apart by, such as the status of an order: its formula says what each one has for it, which can be a part of a date or where it ranks among the others, as decile(amount) does. A subset is some of them, such as the open orders: its formula takes them of the members at hand, as members().where(is-open) does. An attribute is a value worked out over them, such as members().count() or members().sum(amount), over a subset as members().open-orders.count(), or a formula of such values, as divide(total-amount, order-count) is."
       none="Nothing is said of all of them yet."
       addLabel="Add population field"
       onAdd={() => onChange([...drafts, blankSaid()])}
@@ -569,6 +576,7 @@ export function SaidDrafts({
                   onChange={(event) => {
                     const type = event.target.value as SaidFieldType
                     // An attribute holds a kind of value: only a segment tells apart by the entities of a population.
+                    // A subset holds some of the entities themselves, and what was chosen for another type stays as it was.
                     change({ type, holds: type === 'attribute' && draft.holds === anEntity ? 'text' : draft.holds })
                   }}
                 >
@@ -580,7 +588,9 @@ export function SaidDrafts({
                 </select>
               </td>
               <td>
-                {draft.type === 'attribute' ? (
+                {draft.type === 'subset' ? (
+                  <span className="muted">Some of them</span>
+                ) : draft.type === 'attribute' ? (
                   <div className="pair">
                     <KindChoice
                       kind={draft.holds === anEntity ? 'text' : draft.holds}
@@ -626,7 +636,9 @@ export function SaidDrafts({
               placeholder={
                 draft.type === 'segment'
                   ? 'What each one has for it, such as status, customer.country, year(ordered-on), or decile(amount).'
-                  : 'How it is worked out over them, such as count() or sum(amount).'
+                  : draft.type === 'subset'
+                    ? 'Which of them it holds, taken of the members at hand, such as members().where(is-open) or members().where(greater-than(amount, 100)).'
+                    : 'How it is worked out over them, such as members().count() or members().sum(amount).'
               }
               span={span}
               onChange={(expression) => change({ expression })}

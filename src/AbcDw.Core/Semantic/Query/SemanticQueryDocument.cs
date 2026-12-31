@@ -211,7 +211,7 @@ public static class SemanticQueryDocument
 
         private static readonly string[] OfEveryNode = ["id", "kind", "source", "filter", "sorts", "children"];
         private static readonly string[] OfMembers = ["fields"];
-        private static readonly string[] OfAggregate = ["segments", "attributes", "calculations"];
+        private static readonly string[] OfAggregate = ["segments", "attributes", "calculations", "subsets"];
 
         public SemanticQuery? Query(JsonElement element, string path)
         {
@@ -266,7 +266,7 @@ public static class SemanticQueryDocument
             };
             var said = Said(element, path, id, what, takes, name =>
                 OfAggregate.Contains(name) ? $"{what} is of members, and says '{name}', which only an aggregate node says. A node of members says fields."
-                : OfMembers.Contains(name) ? $"{what} is aggregate, and says '{name}', which only a node of members says. An aggregate node says segments, attributes, and calculations."
+                : OfMembers.Contains(name) ? $"{what} is aggregate, and says '{name}', which only a node of members says. An aggregate node says segments, attributes, calculations, and subsets."
                 : null)!;
 
             Text(said, "id", path, id, what, isRequired: true);
@@ -367,6 +367,7 @@ public static class SemanticQueryDocument
                 Segments = Selections(said, "segments", "segment", path, id, what, "segment").Select(each => new QuerySegment(each.Id, each.Of)).ToArray(),
                 Attributes = Selections(said, "attributes", "attribute", path, id, what, "attribute").Select(each => new QueryAttribute(each.Id, each.Of)).ToArray(),
                 Calculations = Calculations(said, path, id, what),
+                Subsets = Selections(said, "subsets", "subset", path, id, what, "subset").Select(each => new QuerySubset(each.Id, each.Of)).ToArray(),
             };
         }
 
@@ -730,6 +731,7 @@ public static class SemanticQueryDocument
                         writer.WriteEndArray();
                     }
                 });
+                Each("subsets", aggregate.Subsets, subset => Selection(subset.Id, "subset", subset.Subset));
                 break;
         }
 
@@ -845,6 +847,17 @@ public static class SemanticQueryDocument
                 }
 
                 writer.WriteEndArray();
+            }
+
+            if (column.Subset is { } counted)
+            {
+                writer.WriteStartObject("subset");
+                writer.WriteString("subset", counted.Subset);
+                writer.WritePropertyName("declaredBy");
+                Write(writer, counted.DeclaredBy);
+                writer.WritePropertyName("members");
+                Write(writer, counted.Members);
+                writer.WriteEndObject();
             }
 
             writer.WriteEndObject();

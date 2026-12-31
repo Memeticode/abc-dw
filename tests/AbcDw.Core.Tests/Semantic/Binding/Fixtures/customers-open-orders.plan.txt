@@ -1,0 +1,109 @@
+node customers: a row for each member, at $.root
+  reads entity 'customer' from crm.account as t0 (account_no, title)
+    key: id = t0.account_no Integer
+    works out for each row, from the members it leads to through orders, as r1
+      reads entity 'order' from warehouse.fact_sale as r1 (account_ref, late, net, sale_key, state_code)
+        key: id = r1.sale_key Integer
+      counts each entity once when
+        warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
+      members
+        leads back to the row by customer: r1.account_ref is t0.account_no
+      gives
+        count() Integer, which an expression makes of entities of population 'orders': zero for a row that leads to no member
+        sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        average(r1.net) Number, which is attribute 'average-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        count() where is-open Integer, which an expression makes of entities of population 'orders': zero for a row that leads to no member
+          of the members where is-open: equals(r1.state_code, :c0)
+        sum(r1.net) where is-open Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+          of the members where is-open: equals(r1.state_code, :c1)
+        sum(r1.net) where is-open and is-overdue Number, which an expression makes of entities of population 'orders': nothing for a row that leads to no member, or to none that has a value
+          of the members where is-open: equals(r1.state_code, :c2)
+          of the members where is-overdue: r1.late
+    works out for each row, from the members it leads to through tickets, as r2
+      reads entity 'ticket' from support.ticket as r2 (account_ref, ticket_no, urgent)
+        key: id = r2.ticket_no Integer
+      counts each entity once when
+        support.ticket has one row for each (ticket_no) and none empty: the database holds it to one row for each
+      members
+        leads back to the row by customer: r2.account_ref is t0.account_no
+      gives
+        count() Integer, which an expression makes of entities of population 'tickets': zero for a row that leads to no member
+        count() where is-urgent Integer, which an expression makes of entities of population 'tickets': zero for a row that leads to no member
+          of the members where is-urgent: r2.urgent
+  counts each entity once when
+    crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
+  members
+    starts from every row of the source
+  a row is told by
+    id = t0.account_no, Integer, as :customers.id below, not shown
+  outputs
+    name: Text, may be empty = t0.title
+    orders: Integer, may be empty = count() of r1
+    spend: Number, may be empty = sum(r1.net) of r1
+    average: Number, may be empty = average(r1.net) of r1
+    open: Integer, may be empty = count() where is-open of r1
+    open-spend: Number, may be empty = sum(r1.net) where is-open of r1
+    at-once: Number, may be empty = sum(r1.net) where is-open of r1
+    rate: Number, may be empty = divide(count() where is-open of r1, count() of r1)
+    rate-of-open: Number, may be empty = divide(count() where is-open of r1, count() where is-open of r1)
+    overdue: Number, may be empty = sum(r1.net) where is-open and is-overdue of r1
+    tickets: Integer, may be empty = count() of r2
+    urgent: Integer, may be empty = count() where is-urgent of r2
+  ordered by
+    id, which is not shown ascending, nothing last, to keep one order
+  is read within
+    no row: it is the root
+  each row opens, through open-orders, into
+    node open-orders: a row for each member, at $.root.children[0].node
+      reads entity 'order' from warehouse.fact_sale as t0 (account_ref, net, sale_key, state_code)
+        key: id = t0.sale_key Integer
+      counts each entity once when
+        warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
+      members
+        starts from what the row of customers leads to through open-orders: t0.account_ref is :customers.id
+        is taken by an expression where is-open: equals(t0.state_code, :c3)
+      a row is told by
+        id = t0.sale_key, Integer, as :open-orders.id below, shown as id
+      outputs
+        id: Integer = t0.sale_key
+        status: Text, may be empty = t0.state_code
+        amount: Number, may be empty = t0.net
+      ordered by
+        id ascending, nothing last, to keep one order
+      is read within
+        a row of customers: :customers.id Integer
+  each row opens, through overdue-open-orders, into
+    node overdue-open: a row for each member, at $.root.children[1].node
+      reads entity 'order' from warehouse.fact_sale as t0 (account_ref, late, net, sale_key, state_code)
+        key: id = t0.sale_key Integer
+      counts each entity once when
+        warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
+      members
+        starts from what the row of customers leads to through overdue-open-orders: t0.account_ref is :customers.id
+        is taken by an expression where is-open: equals(t0.state_code, :c4)
+        is taken by an expression where is-overdue: t0.late
+      a row is told by
+        id = t0.sale_key, Integer, as :overdue-open.id below, shown as id
+      outputs
+        id: Integer = t0.sale_key
+        amount: Number, may be empty = t0.net
+      ordered by
+        id ascending, nothing last, to keep one order
+      is read within
+        a row of customers: :customers.id Integer
+made from
+  mapping customers: cf906bca97cd3a99
+  mapping orders: 1545fd62281f0958
+  mapping tickets: 4b94129a2e1d7c08
+  population customers: dc310ada5ef0addf
+  population orders: fc65360815c2aab5
+  population tickets: 206aa56e58c46326
+  relation crm.account: account_no Int32, title String
+  relation support.ticket: account_ref Int32, ticket_no Int64, urgent Boolean
+  relation warehouse.fact_sale: account_ref Int32, late Boolean, net Decimal, sale_key Int64, state_code String
+parameters of stated values
+  :c0 Text
+  :c1 Text
+  :c2 Text
+  :c3 Text
+  :c4 Text

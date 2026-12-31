@@ -237,6 +237,13 @@ export const FolderIcon = () => (
   </Icon>
 )
 
+/** A sheet with its corner turned down, for files. */
+export const FileIcon = () => (
+  <Icon>
+    <path d="M4.5 2h4.75L12 4.75V13.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5ZM9 2.25V5h2.75" />
+  </Icon>
+)
+
 /** A paper plane, for sending what was written. */
 export const SendIcon = () => (
   <Icon>

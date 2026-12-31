@@ -2,20 +2,16 @@
 SELECT r.n, r.c0, r.c1, r.c2, r.c3, r.c4, r.c5, r.c6, r.c7, r.c8
 FROM (
     SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n,
-           p0.m0 AS c0,
-           p0.m1 AS c1,
-           p0.m2 AS c2,
-           p0.m3 AS c3,
-           p0.m4 AS c4,
-           p0.m5 AS c5,
-           p0.m6 AS c6,
-           p0.m7 AS c7,
-           p0.m8 AS c8
+           g.m0 AS c0,
+           g.m1 AS c1,
+           g.m2 AS c2,
+           g.m3 AS c3,
+           g.m4 AS c4,
+           g.m5 AS c5,
+           g.m6 AS c6,
+           g.m7 AS c7,
+           g.m8 AS c8
     FROM (
-        SELECT COUNT_BIG(*) AS g0
-        FROM [reference].[part] AS t0
-    ) AS g
-    CROSS JOIN (
         SELECT COUNT_BIG(*) AS m0,
                SUM(CAST(t0.[units] AS decimal(23, 10)) * CAST(t0.[each] AS decimal(24, 10))) AS m1,
                SUM(CAST(CAST(t0.[units] AS decimal(23, 10)) * CAST(t0.[each] AS decimal(24, 10)) AS decimal(23, 10)) * CAST(t0.[cut] AS decimal(24, 10))) AS m2,
@@ -27,7 +23,7 @@ FROM (
                CAST(ROUND(CAST(SUM(CAST(ROUND(CAST(CAST(t0.[units] AS decimal(23, 10)) * CAST(t0.[each] AS decimal(24, 10)) AS decimal(26, 10)) / NULLIF(CAST(t0.[units] AS decimal(38, 10)), 0), 10) AS decimal(38, 10))) AS decimal(26, 10)) / NULLIF(CAST(COUNT_BIG(CAST(ROUND(CAST(CAST(t0.[units] AS decimal(23, 10)) * CAST(t0.[each] AS decimal(24, 10)) AS decimal(26, 10)) / NULLIF(CAST(t0.[units] AS decimal(38, 10)), 0), 10) AS decimal(38, 10))) AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS m8
         FROM [reference].[part] AS t0
             LEFT JOIN [reference].[goods] AS j1 ON j1.[goods_no] = t0.[goods_ref]
-    ) AS p0
+    ) AS g
 ) AS r
 WHERE r.n > @p0 AND r.n <= @p0 + @p1 + 1
 ORDER BY r.n

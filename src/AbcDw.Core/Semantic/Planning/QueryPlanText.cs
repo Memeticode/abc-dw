@@ -71,12 +71,16 @@ internal static class QueryPlanText
         return found;
     }
 
-    /// <summary>The attribute a measure or a piece of one is of, as a plan says it.</summary>
-    private static string OfAttribute(string attribute, PopulationRef declaredBy, bool isPart) =>
-        $"{(isPart ? "a piece of" : "which is")} attribute '{attribute}' of {declaredBy.InWords}";
+    /// <summary>The attribute a measure or a piece of one is of, as a plan says it, or that an expression makes it of the members itself.</summary>
+    private static string OfAttribute(string? attribute, PopulationRef declaredBy, bool isPart) =>
+        attribute is null
+            ? $"which an expression makes of entities of {declaredBy.InWords}"
+            : $"{(isPart ? "a piece of" : "which is")} attribute '{attribute}' of {declaredBy.InWords}";
 
+    /// <summary>One thing the members a row leads to come to, with the conditions those it is made of meet, as they are written.</summary>
     private static string Said(PlannedRelatedMeasure measure) =>
-        $"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")})";
+        $"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")})"
+        + (measure.Conditions.Count == 0 ? "" : $" where {string.Join(" and ", measure.Conditions.Select(each => each.Reference))}");
 
     private static string Kind(ValueKind kind, string? entity, bool isNullable) =>
         (entity is null ? kind.ToString() : $"entity '{entity}' by {kind}") + (isNullable ? ", may be empty" : "");
@@ -126,11 +130,6 @@ internal static class QueryPlanText
                 Line(indent + 1, "members");
                 Line(indent + 2, $"leads back to {(isOfTheRow ? "the row" : "the entity the row leads to")} by {related.Relation}: " +
                                  $"{Said(related.Back)} is {Said(related.Owner)}");
-                foreach (var predicate in related.Predicates)
-                {
-                    Line(indent + 2, $"meets the filter of field {predicate.Reference}: {Said(predicate.Condition)}");
-                }
-
                 Line(indent + 1, "gives");
                 foreach (var measure in related.Measures)
                 {
@@ -140,6 +139,12 @@ internal static class QueryPlanText
                                          : isOfTheRow
                                              ? "zero for a row that leads to no member"
                                              : "zero where the entity leads to no member, and nothing for a row that leads to no such entity"));
+
+                    // What an expression takes some of the members by counts for this one thing alone.
+                    foreach (var condition in measure.Conditions)
+                    {
+                        Line(indent + 3, $"of the members where {condition.Reference}: {Said(condition.Condition)}");
+                    }
                 }
             }
         }
@@ -235,7 +240,10 @@ internal static class QueryPlanText
     {
         var pad = new string(' ', depth * 2);
         text.Append(pad)
-            .Append($"{Said(measure)} {measure.Kind}, {OfAttribute(measure.Attribute, measure.DeclaredBy, measure.IsPart)}, ")
+            .Append($"{Said(measure)} {measure.Kind}, ")
+            .Append(measure.Subset is { } subset
+                ? $"which counts subset '{subset}' of {measure.DeclaredBy.InWords}, "
+                : $"{OfAttribute(measure.Attribute, measure.DeclaredBy, measure.IsPart)}, ")
             .Append(measure.Scope switch
             {
                 QueryMeasureScope.Current => "over the row itself",
@@ -268,10 +276,10 @@ internal static class QueryPlanText
         {
             Line($"{predicate.Origin switch
             {
-                PredicateOrigin.Field => $"meets the filter of field {predicate.Reference}",
                 PredicateOrigin.Restriction => $"meets restriction {predicate.Reference}",
                 PredicateOrigin.Filter => $"meets filter {predicate.Reference}",
                 PredicateOrigin.NodeFilter => $"meets the filter of node {predicate.Reference}",
+                PredicateOrigin.Taken => $"is taken by an expression where {predicate.Reference}",
                 _ => "meets the filter of the measure",
             }}: {Said(predicate.Condition)}");
         }

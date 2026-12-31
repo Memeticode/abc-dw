@@ -61,7 +61,7 @@ export const call = (count: string) => ({
     { id: 'country', kind: 'text', expression: 'person.country' },
     { id: 'state', kind: 'text', expression: 'person.state' },
   ],
-  populationAttributeFields: [{ id: count, kind: 'integer', expression: 'count()' }],
+  populationAttributeFields: [{ id: count, kind: 'integer', expression: 'members().count()' }],
 })
 
 /** Puts the calls in the database, defines them in the semantic layer as the populations `calls` and `people`, and maps them to their tables. */

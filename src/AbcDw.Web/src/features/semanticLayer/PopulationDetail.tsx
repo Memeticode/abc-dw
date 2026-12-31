@@ -37,8 +37,8 @@ const tabs = [
  * are called together, and opens on the entities themselves, read from its dataset. Its
  * definition says what it is and where it comes from in one place: the dataset, the entity
  * fields with the column each is read from and the dataset each relation is linked to, and
- * the population fields, which are what is said of all of them together. The fields stand in
- * the order the population names for them.
+ * the population fields, which are what is said of all of them together: its segments, its
+ * subsets, and its attributes. The fields stand in the order the population names for them.
  */
 export function PopulationDetail() {
   const { id = '' } = useParams()
@@ -217,27 +217,26 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
                   }
                 }
 
-                // Many entities of a population, which the field names by its plural ID: all that lead back, or those
-                // of them the filter of the field lets in.
+                // Many entities of a population, which the field names by its plural ID: all that lead back, or what a
+                // formula takes of another such field.
                 const many = ledToMany(field.target)
                 return {
                   ...field,
                   cells: [
                     'Population',
-                    <>
-                      {many ? <Link to={populationPath(many.pluralId)}>{pluralLabelOf(many)}</Link> : <span className="mono">{field.target}</span>}
-                      {field.filter !== undefined && (
+                    many ? <Link to={populationPath(many.pluralId)}>{pluralLabelOf(many)}</Link> : <span className="mono">{field.target}</span>,
+                    field.expression !== undefined ? (
+                      <>
+                        formula <span className="mono">{field.expression}</span>
+                      </>
+                    ) : (
+                      <>
+                        linked to {linked(many, field.target)}
                         <p className="column-comment">
-                          where <span className="mono">{field.filter}</span>
+                          each led back by its <span className="mono">{field.relation}</span>
                         </p>
-                      )}
-                    </>,
-                    <>
-                      linked to {linked(many, field.target)}
-                      <p className="column-comment">
-                        each led back by its <span className="mono">{field.relation}</span>
-                      </p>
-                    </>,
+                      </>
+                    ),
                   ],
                 }
               })}
@@ -259,8 +258,9 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
             }
           >
             <p className="muted">
-              What is said of all of them together. Each is worked out over whichever of them are asked: all of them,
-              those of a row, or those a filter lets in.
+              What is said of all of them together: what they are told apart by, some of them, and what they come to.
+              Each is worked out over whichever of them are asked: all of them, those of a row, or those a filter lets
+              in.
             </p>
             {said.length === 0 ? (
               <p className="muted">Nothing is said of all of them yet.</p>
@@ -268,6 +268,7 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
               <PopulationFieldsTable
                 label="Population fields"
                 segments={population.populationSegmentFields}
+                subsets={population.populationSubsetFields ?? []}
                 attributes={population.populationAttributeFields}
                 first={said.map((field) => field.id)}
                 layer={layer}
@@ -313,6 +314,10 @@ function Loaded({ population, layer }: { population: Population; layer: Semantic
               {
                 ...population,
                 populationSegmentFields: population.populationSegmentFields.filter((field) => field.id !== doing.removeField),
+                // The list is left out where no subset is left, as it is for a population that never had one.
+                populationSubsetFields: population.populationSubsetFields?.some((field) => field.id !== doing.removeField)
+                  ? population.populationSubsetFields.filter((field) => field.id !== doing.removeField)
+                  : undefined,
                 populationAttributeFields: population.populationAttributeFields.filter((field) => field.id !== doing.removeField),
                 // The order names only fields there are.
                 populationFieldOrder: population.populationFieldOrder?.filter((field) => field !== doing.removeField),

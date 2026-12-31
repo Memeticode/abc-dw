@@ -2,7 +2,7 @@ node customers: a row for each member, at $.root
   reads entity 'customer' from crm.account as t0 (account_no, title)
     key: id = t0.account_no Integer
     works out for each row, from the members it leads to through orders, as r1
-      reads entity 'order' from warehouse.fact_sale as r1 (account_ref, net, sale_key)
+      reads entity 'order' from warehouse.fact_sale as r1 (account_ref, net, sale_key, state_code)
         key: id = r1.sale_key Integer
       counts each entity once when
         warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
@@ -11,17 +11,10 @@ node customers: a row for each member, at $.root
       gives
         count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
         sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
-    works out for each row, from the members it leads to through open-orders, as r2
-      reads entity 'order' from warehouse.fact_sale as r2 (account_ref, net, sale_key, state_code)
-        key: id = r2.sale_key Integer
-      counts each entity once when
-        warehouse.fact_sale has one row for each (sale_key) and none empty: the database holds it to one row for each
-      members
-        leads back to the row by customer: r2.account_ref is t0.account_no
-        meets the filter of field customer.open-orders: equals(r2.state_code, :c0)
-      gives
-        count() Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
-        sum(r2.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        count() where equals(status, "open") Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+          of the members where equals(status, "open"): equals(r1.state_code, :c0)
+        sum(r1.net) where equals(status, "open") Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+          of the members where equals(status, "open"): equals(r1.state_code, :c1)
   counts each entity once when
     crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
   members
@@ -33,8 +26,8 @@ node customers: a row for each member, at $.root
     orders: Integer = count() of r1
     direct: Number, may be empty = sum(r1.net) of r1
     spend: Number, may be empty = sum(r1.net) of r1
-    open-orders: Integer = count() of r2
-    open-amount: Number, may be empty = sum(r2.net) of r2
+    open-orders: Integer = count() where equals(status, "open") of r1
+    open-amount: Number, may be empty = sum(r1.net) where equals(status, "open") of r1
   ordered by
     id, which is not shown ascending, nothing last, to keep one order
   is read within
@@ -42,9 +35,10 @@ node customers: a row for each member, at $.root
 made from
   mapping customers: 410ec37c6f21be5a
   mapping orders: 474b29d755dd61e4
-  population customers: 401ea22279d5eaed
-  population orders: b59365779e6d37a0
+  population customers: 5b2d34e9938acfd4
+  population orders: 1e7fc2e98adf12f4
   relation crm.account: account_no Int32, title String
   relation warehouse.fact_sale: account_ref Int32, net Decimal, sale_key Int64, state_code String
 parameters of stated values
   :c0 Text
+  :c1 Text

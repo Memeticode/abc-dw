@@ -21,6 +21,8 @@ public abstract class DirectoryConnectionContractTests(SqlEngineFixture engine) 
 
     private DataSourceController Sources => new(Controller);
 
+    private DatabaseSourceController Databases => new(Controller);
+
     private async Task<DirectoryConnection> CreateConnectionAsync(string? directory = null)
     {
         var connection = new DirectoryConnection
@@ -208,19 +210,32 @@ public abstract class DirectoryConnectionContractTests(SqlEngineFixture engine) 
         Assert.Equal(dropped.Message, looked.Message);
     }
 
-    // Data sources that are a directory
+    // Data sources of files on a connection
+
+    private FileSourceController Files => new(Controller, new AllowedDirectories([_allowed.FullName]));
+
+    /// <summary>Makes a data source of the files a pattern takes, each with one column.</summary>
+    private Task CreateAsync(DataSource source, string pattern = "*.csv") => Files.CreateAsync(
+        source,
+        new FileSource
+        {
+            SourceId = source.Id,
+            Pattern = pattern,
+            Columns = [new(new SqlColumn { Name = new("code"), DataKind = SqlDataKind.String }, Header: "Code")],
+        });
 
     [Fact]
-    public async Task SourceThatIsADirectoryIsReadBackAndListedAsOne()
+    public async Task SourceOfFilesIsReadBackAndListedWithItsConnectionAndDirectory()
     {
         var connection = await CreateConnectionAsync();
+        _allowed.CreateSubdirectory("finance/exports");
         var source = new DataSource
         {
             Id = Unique("exports"), DirectoryConnectionId = connection.Id, Directory = "finance/exports",
             Description = "What finance exports.",
         };
 
-        await Sources.CreateAsync(source);
+        await CreateAsync(source);
 
         var read = (await Sources.GetAsync(source.Id))!;
         Assert.Equal(
@@ -230,37 +245,31 @@ public abstract class DirectoryConnectionContractTests(SqlEngineFixture engine) 
         Assert.Null(read.Database);
         var listed = Assert.Single(await Sources.ListAsync(), each => each.Id == source.Id);
         Assert.Equal((DataSourceType.Directory, "finance/exports"), (listed.Type, listed.Directory));
-        Assert.Null((await Sources.GetStateAsync(source.Id)).Error);
+        Assert.Null((await Files.GetStateAsync(source.Id)).Error);
     }
 
     [Fact]
-    public async Task DirectoryIsASourceOnceAndItsConnectionStaysWhileItIsOne()
+    public async Task ConnectionStaysWhileASourceReadsFilesOfItAndADirectoryIsReadBySeveral()
     {
         var connection = await CreateConnectionAsync();
+        _allowed.CreateSubdirectory("exports");
         var whole = new DataSource { Id = Unique("all"), DirectoryConnectionId = connection.Id, Directory = "" };
-        var exports = new DataSource { Id = Unique("exports"), DirectoryConnectionId = connection.Id, Directory = "Exports" };
-        await Sources.CreateAsync(whole);
-        await Sources.CreateAsync(exports);
+        var orders = new DataSource { Id = Unique("orders"), DirectoryConnectionId = connection.Id, Directory = "exports" };
+        var stores = new DataSource { Id = Unique("stores"), DirectoryConnectionId = connection.Id, Directory = "exports" };
+        await CreateAsync(whole);
+        await CreateAsync(orders, "orders_*.csv");
+        await CreateAsync(stores, "stores.csv");
 
-        var sameDirectory = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(
-            new DataSource { Id = Unique("again"), DirectoryConnectionId = connection.Id, Directory = "exports" }));
-        var itself = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(
-            new DataSource { Id = Unique("again"), DirectoryConnectionId = connection.Id, Directory = "" }));
         var inUse = await Assert.ThrowsAsync<InvalidOperationException>(() => Connections.DropAsync(connection.Id));
 
-        Assert.Equal(
-            $"Directory exports of connection '{connection.Id}' is already registered as data source '{exports.Id}'.",
-            sameDirectory.Message);
-        Assert.Equal(
-            $"The directory of connection '{connection.Id}' itself is already registered as data source '{whole.Id}'.",
-            itself.Message);
         Assert.StartsWith($"Connection '{connection.Id}' is still used by data sources ", inUse.Message);
 
-        await Sources.DropAsync(whole.Id);
-        await Sources.DropAsync(exports.Id);
+        await Files.DropAsync(whole.Id);
+        await Files.DropAsync(orders.Id);
+        await Files.DropAsync(stores.Id);
         await Connections.DropAsync(connection.Id);
         Assert.Null(await Connections.GetAsync(connection.Id));
-        Assert.Null(await Sources.GetAsync(exports.Id));
+        Assert.Null(await Sources.GetAsync(orders.Id));
     }
 
     [Theory]
@@ -274,18 +283,24 @@ public abstract class DirectoryConnectionContractTests(SqlEngineFixture engine) 
     {
         var connection = await CreateConnectionAsync();
 
-        await Assert.ThrowsAsync<ArgumentException>(() => Sources.CreateAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => CreateAsync(
             new DataSource { Id = Unique("exports"), DirectoryConnectionId = connection.Id, Directory = directory }));
     }
 
     [Fact]
-    public async Task SourceOnAConnectionThatDoesNotExistIsRefused()
+    public async Task SourceOnAConnectionThatDoesNotExistOrOfADirectoryThatIsNotThereIsRefused()
     {
+        var connection = await CreateConnectionAsync();
         var missing = Unique("missing");
+        var nowhere = new DataSource { Id = Unique("exports"), DirectoryConnectionId = connection.Id, Directory = "nowhere" };
 
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => Sources.CreateAsync(
+        var noConnection = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateAsync(
             new DataSource { Id = Unique("exports"), DirectoryConnectionId = missing, Directory = "exports" }));
+        var noDirectory = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateAsync(nowhere));
 
-        Assert.Equal($"Connection '{missing}' does not exist.", refusal.Message);
+        Assert.Equal($"Connection '{missing}' does not exist.", noConnection.Message);
+        Assert.StartsWith($"Data source '{nowhere.Id}' cannot be made. The directory ", noDirectory.Message);
+        Assert.EndsWith(" is not there, as the host sees it.", noDirectory.Message);
+        Assert.Null(await Sources.GetAsync(nowhere.Id));
     }
 }

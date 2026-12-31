@@ -17,9 +17,9 @@ public sealed class DirectoryConnectionController(ISqlDbController sql, AllowedD
     public async Task<IReadOnlyList<DirectoryConnection>> ListAsync(
         SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
-        var rows = await RegistryRow.ReadAllAsync(sql, DirectoryRegistry.Connections, [], [], context, cancellationToken);
-        return rows.Select(DirectoryRegistry.ToConnection).OrderBy(connection => connection.Id, StringComparer.Ordinal).ToArray();
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        var rows = await RegistryRow.ReadAllAsync(sql, FileSourceRegistry.Connections, [], [], context, cancellationToken);
+        return rows.Select(FileSourceRegistry.ToConnection).OrderBy(connection => connection.Id, StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>Reads a connection, or null when there is none of that ID.</summary>
@@ -27,8 +27,8 @@ public sealed class DirectoryConnectionController(ISqlDbController sql, AllowedD
         string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         DataConnection.CheckId(id);
-        await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
-        return await DirectoryRegistry.FindConnectionAsync(sql, id, context, cancellationToken);
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        return await FileSourceRegistry.FindConnectionAsync(sql, id, context, cancellationToken);
     }
 
     /// <summary>
@@ -65,7 +65,7 @@ public sealed class DirectoryConnectionController(ISqlDbController sql, AllowedD
         }
 
         directories.Resolve(connection);
-        return new BatchCommand([DirectoryRegistry.Insert(connection, context)]);
+        return new BatchCommand([FileSourceRegistry.Insert(connection, context)]);
     }
 
     /// <summary>
@@ -95,7 +95,7 @@ public sealed class DirectoryConnectionController(ISqlDbController sql, AllowedD
         }
 
         directories.Resolve(connection);
-        return new BatchCommand([DirectoryRegistry.Update(connection)]);
+        return new BatchCommand([FileSourceRegistry.Update(connection)]);
     }
 
     /// <summary>
@@ -128,8 +128,8 @@ public sealed class DirectoryConnectionController(ISqlDbController sql, AllowedD
         }
 
         var sources = (await RegistryRow.ReadAllAsync(
-                sql, DirectoryRegistry.SourceDirectories, DirectoryRegistry.OnConnection(id), [], context, cancellationToken))
-            .Select(row => DirectoryRegistry.ToSourceDirectory(row).SourceId)
+                sql, FileSourceRegistry.SourceDirectories, FileSourceRegistry.OnConnection(id), [], context, cancellationToken))
+            .Select(row => FileSourceRegistry.ToSourceDirectory(row).SourceId)
             .Order(StringComparer.Ordinal)
             .ToArray();
         if (sources.Length > 0)
@@ -140,7 +140,7 @@ public sealed class DirectoryConnectionController(ISqlDbController sql, AllowedD
                 $"Drop {(sources.Length == 1 ? "it" : "them")} first.");
         }
 
-        return new BatchCommand([DirectoryRegistry.DeleteConnection(id)]);
+        return new BatchCommand([FileSourceRegistry.DeleteConnection(id)]);
     }
 
     /// <summary>

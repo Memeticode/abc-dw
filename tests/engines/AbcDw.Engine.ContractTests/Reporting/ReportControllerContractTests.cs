@@ -283,7 +283,7 @@ public abstract class ReportControllerContractTests(SqlEngineFixture engine)
         var semantic = new SemanticController(database);
         await semantic.SaveAsync(CallFixture.Calls with
         {
-            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Apply("count") }],
+            PopulationAttributeFields = [new() { Id = "calls-made", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") }],
         });
         var model = (await semantic.GetAsync()).Model;
 

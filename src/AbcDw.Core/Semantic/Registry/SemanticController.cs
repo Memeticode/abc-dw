@@ -34,6 +34,10 @@ public sealed partial class SemanticController(ISqlDbController sql)
 
     /// <summary>Reads everything the semantic layer holds now.</summary>
     /// <exception cref="DatabaseNotSetUpException">The tables that keep the semantic layer are missing.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A definition the database keeps is not what a definition is written as now: an earlier
+    /// version of AbcDw kept it. The message says what it holds and what to write in its place.
+    /// </exception>
     public async Task<SemanticLayer> GetAsync(SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         await RequireAsync(context, cancellationToken);
@@ -42,10 +46,34 @@ public sealed partial class SemanticController(ISqlDbController sql)
             .Select(SemanticRegistry.ToObject)
             .OrderBy(kept => kept.Id, StringComparer.Ordinal)
             .ToLookup(kept => kept.Kind, kept => kept.Document);
+
+        // What is kept was written by the application, so one that does not read is of an earlier version: it is told as
+        // that, with what the reader says of it, and nothing of it is passed over or read as something else.
+        static T Kept<T>(string document, Func<string, T> read)
+        {
+            try
+            {
+                return read(document);
+            }
+            catch (ArgumentException refusal)
+            {
+                throw new InvalidOperationException(
+                    "The semantic layer this database keeps holds a definition that is not written as one is now, so the layer " +
+                    $"is not read. {refusal.Message} An earlier version of AbcDw kept it that way. The README says, under 'An " +
+                    "older development database', how such a layer is cleared.",
+                    refusal);
+            }
+        }
+
         return new()
         {
-            Model = new() { Populations = objects[SemanticObjectKind.Population].Select(SemanticDocument.ReadPopulation).ToArray() },
-            PopulationMappings = objects[SemanticObjectKind.PopulationMapping].Select(SemanticDocument.ReadPopulationMapping).ToArray(),
+            Model = new()
+            {
+                Populations = objects[SemanticObjectKind.Population].Select(document => Kept(document, SemanticDocument.ReadPopulation)).ToArray(),
+            },
+            PopulationMappings = objects[SemanticObjectKind.PopulationMapping]
+                .Select(document => Kept(document, SemanticDocument.ReadPopulationMapping))
+                .ToArray(),
         };
     }
 

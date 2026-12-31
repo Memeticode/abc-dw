@@ -1,5 +1,11 @@
 import { Link } from 'react-router'
-import { singularLabelOf, type PopulationAttributeField, type PopulationSegmentField, type SemanticLayer } from '../../api/semantic'
+import {
+  singularLabelOf,
+  type PopulationAttributeField,
+  type PopulationSegmentField,
+  type PopulationSubsetField,
+  type SemanticLayer,
+} from '../../api/semantic'
 import { TrashIcon } from '../../components/icons'
 import { inOrder } from './fieldOrder'
 import { FieldTable, type FieldRow } from './FieldTable'
@@ -12,12 +18,13 @@ import { kindHeldWord, kindWord, populationPath } from './words'
 const none = (text: string) => <span className="null">{text}</span>
 
 /**
- * The population fields of a population: its segments and its attributes, in the order the
- * population names for them.
+ * The population fields of a population: its segments, its subsets, and its attributes, in
+ * the order the population names for them.
  */
 export function PopulationFieldsTable({
   label,
   segments,
+  subsets,
   attributes,
   first,
   layer,
@@ -25,6 +32,7 @@ export function PopulationFieldsTable({
 }: {
   label: string
   segments: PopulationSegmentField[]
+  subsets: PopulationSubsetField[]
   attributes: PopulationAttributeField[]
   /** The IDs of the fields in the order they are shown in. */
   first?: string[]
@@ -57,6 +65,11 @@ export function PopulationFieldsTable({
         </>,
         formula(field.expression),
       ],
+    })),
+    // A subset holds some of the entities themselves, which its formula takes of whichever of them are asked.
+    ...subsets.map((field) => ({
+      ...field,
+      cells: ['Subset', 'Some of them', formula(field.expression)],
     })),
     ...attributes.map((field) => ({
       ...field,

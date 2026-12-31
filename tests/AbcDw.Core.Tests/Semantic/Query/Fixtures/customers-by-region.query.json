@@ -1,0 +1,33 @@
+{
+  "root": {
+    "id": "regions",
+    "kind": "aggregate",
+    "source": {
+      "population": "customers"
+    },
+    "segments": [
+      {
+        "id": "region",
+        "segment": "region"
+      }
+    ],
+    "attributes": [
+      {
+        "id": "customers",
+        "attribute": "customer-count"
+      },
+      {
+        "id": "open-spend",
+        "attribute": "open-spend-total"
+      },
+      {
+        "id": "open",
+        "attribute": "open-count-total"
+      },
+      {
+        "id": "with-open",
+        "attribute": "with-open-orders"
+      }
+    ]
+  }
+}

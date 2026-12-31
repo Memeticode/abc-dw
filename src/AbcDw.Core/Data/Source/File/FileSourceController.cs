@@ -4,15 +4,19 @@ using System.Text;
 namespace AbcDw;
 
 /// <summary>
-/// Registers files of a directory as a dataset, and loads the rows of those files into the
-/// table the dataset reads. The data source of such a dataset is a directory, which
-/// <see cref="DataSourceController"/> creates and drops as it does any other, and which removes
-/// the dataset as it does any other.
+/// Makes data sources of files, and loads the rows of their files into the tables they read.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Registering is one <see cref="BatchCommand"/>, as it is for every dataset: the record, the
-/// table, and the view are made together, or not at all. It copies no rows.
+/// A data source of files is one feed: the files of one directory that one pattern takes, read
+/// one way into one table. That table is the source's one dataset and has the source's ID. A
+/// directory is read by as many sources as it holds kinds of file, and a file by one of them.
+/// <see cref="DataSourceController"/> reads such a source as it does any other: its rows, its
+/// description, and the comments on its columns. It is made, loaded, and dropped here.
+/// </para>
+/// <para>
+/// Making one is one <see cref="BatchCommand"/>: the records, the table, and the view are made
+/// together, or not at all. It copies no rows.
 /// </para>
 /// <para>
 /// A load copies rows, and is one unit as well: when a file cannot be read, or a row of one is
@@ -27,7 +31,7 @@ namespace AbcDw;
 /// </remarks>
 /// <param name="sql">The controller that reaches the database.</param>
 /// <param name="directories">Which directories of the host may be read.</param>
-public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectories directories)
+public sealed class FileSourceController(ISqlDbController sql, AllowedDirectories directories)
 {
     /// <summary>How long the database is given for one statement of a load, unless the caller says otherwise.</summary>
     public static readonly TimeSpan StatementTimeout = TimeSpan.FromHours(1);
@@ -35,28 +39,48 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     private readonly DataSourceController _sources = new(sql);
 
     /// <summary>
-    /// The files the directory of a data source holds now, by name in order, each with the
-    /// dataset whose pattern takes it, when one does.
+    /// The files a directory of a connection holds now, by name in order, each with the data
+    /// source that reads it, when one does. This is what someone who is about to make a data
+    /// source of files chooses from, so no data source is asked for.
     /// </summary>
+    /// <param name="connectionId">The ID of the connection to a directory.</param>
+    /// <param name="directory">
+    /// Where the files are from the connection's directory: the names of the directories on the
+    /// way with a <c>/</c> between them, or nothing for the connection's directory itself.
+    /// </param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException">The directory is not written as one under its connection's.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The data source does not exist or is no directory, its connection is gone, or its
-    /// directory is one that may not be read.
+    /// The connection does not exist, or the directory is one that may not be read.
     /// </exception>
     /// <exception cref="IOException">The directory is not there, or cannot be read.</exception>
-    public async Task<IReadOnlyList<SourceFile>> ListFilesAsync(
-        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<DirectoryFile>> ListFilesAsync(
+        string connectionId, string directory, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        var source = await RequireSourceAsync(sourceId, context, cancellationToken);
-        var directory = await DirectoryOfAsync(source, context, cancellationToken);
-        var patterns = await PatternsOfAsync(sourceId, context, cancellationToken);
-        return AllowedDirectories.FilesIn(directory)
-            .Select(file => new SourceFile(
+        var path = await ResolveAsync(connectionId, directory, context, cancellationToken);
+        var read = await PatternsInAsync(connectionId, directory, context, cancellationToken);
+        return AllowedDirectories.FilesIn(path)
+            .Select(file => new DirectoryFile(
                 file.Name,
                 file.Length,
                 ModifiedAt(file),
-                patterns.FirstOrDefault(each => FileDataset.Matches(each.Pattern, file.Name)).DatasetId))
+                read.FirstOrDefault(each => FileSource.Matches(each.Pattern, file.Name)).SourceId))
             .ToArray();
     }
+
+    /// <summary>
+    /// The directories a directory of a connection holds itself, by name in order: where
+    /// someone who is choosing the directory of a data source can go on to.
+    /// </summary>
+    /// <exception cref="ArgumentException">The directory is not written as one under its connection's.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The connection does not exist, or the directory is one that may not be read.
+    /// </exception>
+    /// <exception cref="IOException">The directory is not there, or cannot be read.</exception>
+    public async Task<IReadOnlyList<string>> ListDirectoriesAsync(
+        string connectionId, string directory, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        AllowedDirectories.DirectoriesIn(await ResolveAsync(connectionId, directory, context, cancellationToken));
 
     /// <summary>
     /// Says whether the directory of a data source can be read now, and why not when it cannot.
@@ -85,27 +109,31 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     private const int PreviewCharacters = 1 << 18;
 
     /// <summary>
-    /// Reads the start of a file of a data source's directory as delimited text, for someone
-    /// who is about to register it, or null when the directory has no file of that name.
-    /// Nothing is kept.
+    /// Reads the start of a file of a directory of a connection as delimited text, for someone
+    /// who is about to make a data source of such files, or null when the directory has no file
+    /// of that name. Nothing is kept.
     /// </summary>
-    /// <param name="sourceId">The ID of the data source.</param>
-    /// <param name="fileName">The name of the file, as <see cref="ListFilesAsync"/> gives it.</param>
+    /// <param name="connectionId">The ID of the connection to a directory.</param>
+    /// <param name="directory">Where the file is from the connection's directory, as <see cref="ListFilesAsync(string, string, SqlContext?, CancellationToken)"/> takes it.</param>
+    /// <param name="fileName">The name of the file, as that list gives it.</param>
     /// <param name="delimiter">The character between the cells of a row, or null to find it from the first line.</param>
     /// <param name="quote">The character a cell is put in to hold what it otherwise could not, or null when the file uses none.</param>
     /// <param name="hasHeader">Whether the first line names the columns.</param>
     /// <param name="limit">The most rows to return, from 1 to <see cref="MaxPreviewRows"/>.</param>
     /// <param name="context">Who is reading and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <exception cref="ArgumentException">The limit is out of range, or the delimiter and the quote break a rule.</exception>
+    /// <exception cref="ArgumentException">
+    /// The limit is out of range, the delimiter and the quote break a rule, or the directory is
+    /// not written as one under its connection's.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The data source does not exist or is no directory, or its directory is one that
-    /// may not be read.
+    /// The connection does not exist, or the directory is one that may not be read.
     /// </exception>
     /// <exception cref="IOException">The directory or the file cannot be read.</exception>
     /// <exception cref="InvalidDataException">The file is not text in UTF-8.</exception>
     public async Task<FilePreview?> PreviewAsync(
-        string sourceId,
+        string connectionId,
+        string directory,
         string fileName,
         char? delimiter = null,
         char? quote = '"',
@@ -114,14 +142,35 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
+        CheckPreviewLimit(limit);
+        return await PreviewInAsync(
+            await ResolveAsync(connectionId, directory, context, cancellationToken),
+            fileName,
+            delimiter,
+            quote,
+            hasHeader,
+            limit,
+            cancellationToken);
+    }
+
+    private static void CheckPreviewLimit(int limit)
+    {
         if (limit is < 1 or > MaxPreviewRows)
         {
             throw new ArgumentException($"The start of a file is shown with from 1 to {MaxPreviewRows} rows, not {limit}.");
         }
+    }
 
-        var source = await RequireSourceAsync(sourceId, context, cancellationToken);
-        var directory = await DirectoryOfAsync(source, context, cancellationToken);
-
+    /// <summary>The start of a file of a directory the host may read, or null when the directory has no file of that name.</summary>
+    private static async Task<FilePreview?> PreviewInAsync(
+        string directory,
+        string fileName,
+        char? delimiter,
+        char? quote,
+        bool hasHeader,
+        int limit,
+        CancellationToken cancellationToken)
+    {
         // The file is one the directory lists, so its name leads nowhere else.
         if (AllowedDirectories.FilesIn(directory).FirstOrDefault(each => each.Name == fileName) is not { } file)
         {
@@ -159,7 +208,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
         for (var at = 0; at < width; at++)
         {
             var header = first is not null && at < first.Cells.Count ? first.Cells[at]?.Trim() : null;
-            var proposed = (header is null ? null : FileDataset.ColumnNameOf(header)) ?? $"column_{at + 1}";
+            var proposed = (header is null ? null : FileSource.ColumnNameOf(header)) ?? $"column_{at + 1}";
             var name = proposed;
             for (var again = 2; !names.Add(name); again++)
             {
@@ -239,110 +288,122 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     }
 
     /// <summary>
-    /// Reads a dataset of files as it was registered, or null when there is no dataset of that
-    /// ID or it is not one of files.
+    /// Reads which files a data source of files reads and how, as it was made, or null when
+    /// there is no data source of that ID or it is not one of files.
     /// </summary>
-    public async Task<FileDataset?> GetAsync(
-        string sourceId, string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    public async Task<FileSource?> GetAsync(
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
+        // The table of a data source of files is its one dataset, and has the source's ID.
+        var id = sourceId;
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
         if (await _sources.GetDatasetAsync(sourceId, id, context, cancellationToken) is not { } dataset)
         {
             return null;
         }
 
         var rows = await ReadAllAsync(
-            DirectoryRegistry.FileDatasets, DirectoryRegistry.DatasetIs(sourceId, id), [], context, cancellationToken);
+            FileSourceRegistry.FileSources, FileSourceRegistry.DatasetIs(sourceId, id), [], context, cancellationToken);
         if (rows.Count == 0)
         {
             return null;
         }
 
         var found = await ReadAllAsync(
-            DirectoryRegistry.FileDatasetColumns, DirectoryRegistry.DatasetIs(sourceId, id), [], context, cancellationToken);
-        return DirectoryRegistry.ToFileDataset(rows[0], found, dataset);
+            FileSourceRegistry.FileSourceColumns, FileSourceRegistry.DatasetIs(sourceId, id), [], context, cancellationToken);
+        return FileSourceRegistry.ToFileSource(rows[0], found, dataset);
     }
 
     /// <summary>
-    /// Registers files of a data source's directory as a dataset: records it, creates the
-    /// table its rows are copied into, and creates the view that transformations read. No row
-    /// is copied: <see cref="LoadAsync"/> does that.
+    /// Makes a data source of files: records the source with the directory its files are in,
+    /// which of them it reads and how, creates the table their rows are copied into, and creates
+    /// the view that transformations read, all as one change. No row is copied:
+    /// <see cref="LoadAsync"/> does that.
     /// </summary>
+    /// <remarks>
+    /// A data source of files is one feed: the files of one directory that one pattern takes,
+    /// read one way into one table. The table is its only dataset and has the source's ID, so
+    /// SQL reads it as <c>source_orders.orders</c>. A directory can be read by as many sources
+    /// as there are kinds of file in it, and a file is read by one of them.
+    /// </remarks>
+    /// <param name="source">The data source, which names a connection to a directory and a directory under it.</param>
+    /// <param name="definition">Which files it reads and how, said for the same source.</param>
+    /// <param name="context">Who is making it and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="ArgumentException">
-    /// The dataset breaks a rule of <see cref="FileDataset.Check"/>, or a file its pattern
-    /// takes now does not have one of its columns.
+    /// The source or the definition breaks a rule of its own, the source names no directory, the
+    /// definition is said for another source, or a file the pattern takes now does not have one
+    /// of the columns.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The data source does not exist or is no directory, the dataset is registered already,
-    /// something else has the name its view or its table would have, another dataset of the
-    /// source has the same pattern or takes a file this one would take, or the directory
-    /// cannot be read.
+    /// There is a data source of that ID already, or a schema that would be its own, its
+    /// connection does not exist, another source reads the same files of the directory or a
+    /// file this one would read, or the directory cannot be read.
     /// </exception>
-    public async Task RegisterAsync(
-        FileDataset definition, SqlContext? context = null, CancellationToken cancellationToken = default) =>
-        await sql.ExecuteAsync(await PlanRegisterAsync(definition, context, cancellationToken), context, cancellationToken);
+    public async Task CreateAsync(
+        DataSource source, FileSource definition, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(
+            await PlanCreateAsync(source, definition, context, cancellationToken), context, cancellationToken);
 
-    /// <summary>The commands that register the dataset, with the files as they are now.</summary>
-    public async Task<BatchCommand> PlanRegisterAsync(
-        FileDataset definition, SqlContext? context = null, CancellationToken cancellationToken = default)
+    /// <summary>The commands that make the data source of files, with the files as they are now.</summary>
+    public async Task<BatchCommand> PlanCreateAsync(
+        DataSource source, FileSource definition, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(definition);
-        definition.Check();
-        var source = await RequireSourceAsync(definition.SourceId, context, cancellationToken);
-        var label = $"Dataset '{definition.Id}' of data source '{definition.SourceId}'";
-        if (await _sources.GetDatasetAsync(definition.SourceId, definition.Id, context, cancellationToken) is not null)
+        if (source.Type is not DataSourceType.Directory)
         {
-            throw new InvalidOperationException($"{label} is already registered.");
+            throw new ArgumentException(
+                $"Data source '{source.Id}' names no connection to a directory, so there are no files for it to read.");
         }
 
+        if (definition.SourceId != source.Id)
+        {
+            throw new ArgumentException(
+                $"Which files data source '{source.Id}' reads is said for data source '{definition.SourceId}'. " +
+                "The two are one source.");
+        }
+
+        definition.Check();
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        var recorded = await _sources.PlanRecordAsync(
+            source, [source.Schema, source.IngestSchema], context, cancellationToken);
+        if (await FileSourceRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken) is null)
+        {
+            throw new InvalidOperationException($"Connection '{source.DirectoryConnectionId}' does not exist.");
+        }
+
+        var label = $"Data source '{source.Id}'";
         var dataset = definition.ToDataset(source);
         dataset.Check();
-        var table = definition.IngestTable();
 
-        // The view is made in place of whatever has its name, so a name that is taken is refused.
-        foreach (var kind in new[] { SqlObjectKind.Table, SqlObjectKind.View })
-        {
-            if (await sql.QueryAsync(new ObjectExistsQuery(dataset.Relation, kind), context, cancellationToken))
-            {
-                throw new InvalidOperationException(
-                    $"{label} cannot be registered because {Label(dataset.Relation)} already exists and is not a dataset.");
-            }
-        }
-
-        if (await sql.QueryAsync(new GetRelationColumnsQuery(table.Name), context, cancellationToken) is not null)
-        {
-            throw new InvalidOperationException(
-                $"{label} cannot be registered because {Label(table.Name)} already exists and is not a dataset's table.");
-        }
-
-        // A file is a dataset's once, as a table is.
-        var others = await PatternsOfAsync(definition.SourceId, context, cancellationToken);
+        // A file is one source's, as a table is one dataset's.
+        var others = await PatternsInAsync(source.DirectoryConnectionId!, source.Directory!, context, cancellationToken);
         if (others.FirstOrDefault(other => string.Equals(other.Pattern, definition.Pattern, StringComparison.OrdinalIgnoreCase))
-            is { DatasetId: { } same })
+            is { SourceId: { } same })
         {
             throw new InvalidOperationException(
-                $"The files {definition.Pattern} of data source '{definition.SourceId}' are already registered as dataset '{same}'.");
+                $"The files {definition.Pattern} of {PlaceOf(source)} are already read by data source '{same}'.");
         }
 
-        string directory;
         IReadOnlyList<FileInfo> files;
         try
         {
-            directory = await DirectoryOfAsync(source, context, cancellationToken);
+            var directory = await DirectoryOfAsync(source, context, cancellationToken);
             files = AllowedDirectories.FilesIn(directory).Where(file => definition.Takes(file.Name)).ToArray();
         }
         catch (IOException unread)
         {
-            throw new InvalidOperationException($"{label} cannot be registered. {unread.Message}");
+            throw new InvalidOperationException($"{label} cannot be made. {unread.Message}");
         }
 
         foreach (var file in files)
         {
-            if (others.FirstOrDefault(other => FileDataset.Matches(other.Pattern, file.Name)) is { DatasetId: { } taken })
+            if (others.FirstOrDefault(other => FileSource.Matches(other.Pattern, file.Name)) is { SourceId: { } taken })
             {
                 throw new InvalidOperationException(
-                    $"{label} cannot be registered because its pattern takes the file {file.Name}, which is a file of " +
-                    $"dataset '{taken}'.");
+                    $"{label} cannot be made because its pattern {definition.Pattern} takes the file {file.Name}, " +
+                    $"which data source '{taken}' reads already. A file is read by one data source.");
             }
 
             try
@@ -351,33 +412,29 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
             }
             catch (InvalidDataException unlike)
             {
-                // What is wrong with a file is what is wrong with the request: the dataset is not as the files are.
+                // What is wrong with a file is what is wrong with the request: the source is not as the files are.
                 throw new ArgumentException(unlike.Message);
             }
         }
 
         // A consumer reads the views of a data source, and so does SQL that users write, as the
-        // engineer's role. Neither is given the schema that holds the tables the files are
-        // copied into: those are read through the views.
+        // engineer's role. Neither is given the schema that holds the table the files are
+        // copied into: that is read through the view.
         ISqlCommand[] readable = sql.Dialect.RunsAsRoles
             ? [new GrantSchemaCommand(source.Schema, AbcDwRoles.Consumer, SqlSchemaAccess.Read)]
             : [];
         await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
-        ISqlCommand[] described = definition.Description is null
-            ? []
-            : [DataSourceRegistry.Record(new DataSourceDescriptionRevision(
-                definition.SourceId, definition.Id, 1, definition.Description, DateTimeOffset.UtcNow, context?.User,
-                context?.Comment))];
-
         var dialect = sql.Dialect;
+        var table = definition.IngestTable();
         var view =
             $"SELECT {string.Join(", ", dataset.Columns.Select(column => dialect.ReadAs(column)))} " +
             $"FROM {dialect.Quote(table.Name)}";
         return new BatchCommand(
         [
+            .. recorded,
+            FileSourceRegistry.InsertDirectory(source),
             .. DataSourceRegistry.Insert(dataset, context),
-            .. described,
-            .. DirectoryRegistry.Insert(definition),
+            .. FileSourceRegistry.Insert(definition),
             new CreateSchemaCommand(source.Schema),
             .. readable,
             new CreateSchemaCommand(source.IngestSchema),
@@ -387,63 +444,105 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     }
 
     /// <summary>
-    /// The files of a dataset, by name in order: those in the directory that its pattern takes,
-    /// each said to be new, copied, or changed since it was copied, and those a load copied
-    /// that are gone from the directory.
+    /// Drops a data source of files whole: its view, the table its rows were copied into, with
+    /// every row in it, its two schemas, and the record of it, with its description, the
+    /// comments users gave its columns, and what was recorded of its loads. Its files are left
+    /// where they are.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// The dataset is not registered as one of files, its connection is gone, or its directory
-    /// is one that may not be read.
+    /// The data source does not exist or is not one of files, or a view in the database still
+    /// reads it.
     /// </exception>
-    /// <exception cref="IOException">The directory is not there, or cannot be read.</exception>
-    public async Task<IReadOnlyList<DatasetFile>> GetFilesAsync(
-        string sourceId, string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+    public async Task DropAsync(string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanDropAsync(sourceId, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that drop the data source of files.</summary>
+    public async Task<BatchCommand> PlanDropAsync(
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         var source = await RequireSourceAsync(sourceId, context, cancellationToken);
-        var definition = await RequireAsync(sourceId, id, context, cancellationToken);
-        var directory = await DirectoryOfAsync(source, context, cancellationToken);
-        return FilesOf(definition, directory, await CopiedAsync(sourceId, id, context, cancellationToken));
+
+        // A source is its one table, so the two go together. One that was made when a directory
+        // was a source can have several, and they all go.
+        var commands = new List<ISqlCommand>();
+        foreach (var dataset in await _sources.ListDatasetsAsync(sourceId, context, cancellationToken))
+        {
+            commands.AddRange(await _sources.PlanRemoveDatasetAsync(
+                source,
+                dataset.Id,
+                [
+                    new DropObjectCommand(source.IngestTableOf(dataset.Id), SqlObjectKind.Table),
+                    .. FileSourceRegistry.DeleteDataset(sourceId, dataset.Id),
+                ],
+                context,
+                cancellationToken));
+        }
+
+        return new BatchCommand(
+        [
+            .. commands,
+            new DropSchemaCommand(source.Schema),
+            new DropSchemaCommand(source.IngestSchema),
+            FileSourceRegistry.DeleteDirectory(sourceId),
+            .. DataSourceRegistry.DeleteSource(sourceId),
+        ]);
     }
 
     /// <summary>
-    /// The files the loads of a dataset copied, by name in order, each as it was when it was
-    /// copied. The directory is not looked into, so this can be read when it cannot be.
+    /// The files of a data source of files, by name in order: those in its directory that its
+    /// pattern takes, each said to be new, copied, or changed since it was copied, and those a
+    /// load copied that are gone from the directory.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The data source does not exist or is not one of files, its connection is gone, or its
+    /// directory is one that may not be read.
+    /// </exception>
+    /// <exception cref="IOException">The directory is not there, or cannot be read.</exception>
+    public async Task<IReadOnlyList<DatasetFile>> GetFilesAsync(
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var source = await RequireSourceAsync(sourceId, context, cancellationToken);
+        var definition = await RequireAsync(sourceId, context, cancellationToken);
+        var directory = await DirectoryOfAsync(source, context, cancellationToken);
+        return FilesOf(definition, directory, await CopiedAsync(sourceId, context, cancellationToken));
+    }
+
+    /// <summary>
+    /// The files the loads of a data source of files copied, by name in order, each as it was
+    /// when it was copied. The directory is not looked into, so this can be read when it cannot be.
     /// </summary>
     public async Task<IReadOnlyList<DatasetFile>> GetCopiedFilesAsync(
-        string sourceId, string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         DataSource.CheckId(sourceId);
-        SourceDataset.CheckId(id);
-        await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
-        return (await CopiedAsync(sourceId, id, context, cancellationToken))
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        return (await CopiedAsync(sourceId, context, cancellationToken))
             .OrderBy(file => file.Name, StringComparer.Ordinal)
             .ToArray();
     }
 
-    /// <summary>The loads of a dataset, the latest first. Empty when it has had none, or there is no such dataset.</summary>
+    /// <summary>The loads of a data source of files, the latest first. Empty when it has had none, or there is no such source.</summary>
     public async Task<IReadOnlyList<DatasetLoad>> GetLoadsAsync(
-        string sourceId, string id, SqlContext? context = null, CancellationToken cancellationToken = default)
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         DataSource.CheckId(sourceId);
-        SourceDataset.CheckId(id);
-        await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
         var rows = await ReadAllAsync(
-            DirectoryRegistry.Loads,
-            DirectoryRegistry.DatasetIs(sourceId, id),
-            DirectoryRegistry.LatestFirst,
+            FileSourceRegistry.Loads,
+            FileSourceRegistry.DatasetIs(sourceId, sourceId),
+            FileSourceRegistry.LatestFirst,
             context,
             cancellationToken);
-        return rows.Select(DirectoryRegistry.ToLoad).ToArray();
+        return rows.Select(FileSourceRegistry.ToLoad).ToArray();
     }
 
     /// <summary>
-    /// Loads a dataset from its files, and records the load. An incremental load copies the
-    /// files that are new and those that have changed since they were copied, in place of
-    /// what it held of them. A reload copies every file that is there, in place of everything
-    /// the dataset held.
+    /// Loads a data source of files from its files, and records the load. An incremental load
+    /// copies the files that are new and those that have changed since they were copied, in
+    /// place of what it held of them. A reload copies every file that is there, in place of
+    /// everything the source's table held.
     /// </summary>
     /// <param name="sourceId">The ID of the data source.</param>
-    /// <param name="id">The ID of the dataset.</param>
     /// <param name="type">What to copy.</param>
     /// <param name="context">Who is loading it and why, or null when that is not known.</param>
     /// <param name="statementTimeout">
@@ -456,32 +555,31 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     /// it is about one, and has copied nothing: the dataset holds what it held before.
     /// </returns>
     /// <exception cref="InvalidOperationException">
-    /// The data source does not exist or is no directory, or the dataset is not registered as
-    /// one of files.
+    /// The data source does not exist or is not one of files.
     /// </exception>
     public async Task<DatasetLoad> LoadAsync(
         string sourceId,
-        string id,
         DatasetLoadType type,
         SqlContext? context = null,
         TimeSpan? statementTimeout = null,
         CancellationToken cancellationToken = default)
     {
         var source = await RequireSourceAsync(sourceId, context, cancellationToken);
-        var definition = await RequireAsync(sourceId, id, context, cancellationToken);
+        var definition = await RequireAsync(sourceId, context, cancellationToken);
+        var id = sourceId;
         var table = source.IngestTableOf(id);
         var startedAt = Now();
         var latest = await sql.QueryAsync(
-            new GetRowsQuery(DirectoryRegistry.Loads, 1)
+            new GetRowsQuery(FileSourceRegistry.Loads, 1)
             {
-                Filters = DirectoryRegistry.DatasetIs(sourceId, id),
-                Sorts = DirectoryRegistry.LatestFirst,
+                Filters = FileSourceRegistry.DatasetIs(sourceId, id),
+                Sorts = FileSourceRegistry.LatestFirst,
             },
             context,
             cancellationToken);
         var number = latest.Rows.Count == 0
             ? 1
-            : DirectoryRegistry.ToLoad(new RegistryRow(latest.Columns, latest.Rows[0])).Number + 1;
+            : FileSourceRegistry.ToLoad(new RegistryRow(latest.Columns, latest.Rows[0])).Number + 1;
 
         DatasetLoad Ended(DatasetLoadStatus status, int filesLoaded, int filesRemoved, long added, long removed, string? error) =>
             new(sourceId, id, number, type, status, startedAt, Now(), filesLoaded, filesRemoved, added, removed, error,
@@ -490,7 +588,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
         try
         {
             var directory = await DirectoryOfAsync(source, context, cancellationToken);
-            var copiedBefore = await CopiedAsync(sourceId, id, context, cancellationToken);
+            var copiedBefore = await CopiedAsync(sourceId, context, cancellationToken);
             var files = FilesOf(definition, directory, copiedBefore);
 
             await using var batch = await sql.BeginBatchAsync(context, statementTimeout ?? StatementTimeout, cancellationToken);
@@ -504,7 +602,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
                 if (copiedBefore.Count > 0)
                 {
                     await batch.ExecuteAsync(new DeleteRowsCommand(table) { AllRows = true }, cancellationToken);
-                    await batch.ExecuteAsync(DirectoryRegistry.DeleteFiles(sourceId, id), cancellationToken);
+                    await batch.ExecuteAsync(FileSourceRegistry.DeleteFiles(sourceId, id), cancellationToken);
                 }
 
                 toCopy = files.Where(file => file.State is not DatasetFileState.Gone).ToArray();
@@ -518,10 +616,10 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
                     await batch.ExecuteAsync(
                         new DeleteRowsCommand(table)
                         {
-                            Filters = [new SqlFilter(new(FileDataset.SourceFileColumn), SqlFilterOperator.Equal, changed.Name)],
+                            Filters = [new SqlFilter(new(FileSource.SourceFileColumn), SqlFilterOperator.Equal, changed.Name)],
                         },
                         cancellationToken);
-                    await batch.ExecuteAsync(DirectoryRegistry.DeleteFile(sourceId, id, changed.Name), cancellationToken);
+                    await batch.ExecuteAsync(FileSourceRegistry.DeleteFile(sourceId, id, changed.Name), cancellationToken);
                 }
 
                 toCopy = files.Where(file => file.State is DatasetFileState.New or DatasetFileState.Changed).ToArray();
@@ -530,7 +628,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
             SqlColumnName[] columns =
             [
                 .. definition.Columns.Select(column => column.Column.Name),
-                .. FileDataset.OwnColumns.Select(column => column.Name),
+                .. FileSource.OwnColumns.Select(column => column.Name),
             ];
             var copied = new List<DatasetFile>();
             long rowsAdded = 0;
@@ -555,14 +653,14 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
                 rowsAdded += counter.Rows;
             }
 
-            foreach (var command in DirectoryRegistry.Insert(sourceId, id, copied))
+            foreach (var command in FileSourceRegistry.Insert(sourceId, id, copied))
             {
                 await batch.ExecuteAsync(command, cancellationToken);
             }
 
             // The rows and the record of them are there together, or not at all.
             var load = Ended(DatasetLoadStatus.Succeeded, copied.Count, filesRemoved, rowsAdded, rowsRemoved, null);
-            await batch.ExecuteAsync(DirectoryRegistry.Insert(load), cancellationToken);
+            await batch.ExecuteAsync(FileSourceRegistry.Insert(load), cancellationToken);
             await batch.CommitAsync(cancellationToken);
             return load;
         }
@@ -570,7 +668,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
         {
             // The batch has been undone. That the load failed is recorded in a write of its own.
             var failed = Ended(DatasetLoadStatus.Failed, 0, 0, 0, 0, failure.Message);
-            await sql.ExecuteAsync(DirectoryRegistry.Insert(failed), context, cancellationToken);
+            await sql.ExecuteAsync(FileSourceRegistry.Insert(failed), context, cancellationToken);
             return failed;
         }
     }
@@ -593,7 +691,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     private static async IAsyncEnumerable<IReadOnlyList<object?>> ReadAsync(
         string path,
         string name,
-        FileDataset definition,
+        FileSource definition,
         DateTimeOffset loadedAt,
         RowCounter counter,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -677,7 +775,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     /// it names each column of the dataset, once. A file with nothing in it is not looked at.
     /// </summary>
     /// <exception cref="InvalidDataException">The first line does not, or the file is not written as delimited text is.</exception>
-    private static void CheckFirstLine(string path, string name, FileDataset definition)
+    private static void CheckFirstLine(string path, string name, FileSource definition)
     {
         if (!definition.HasHeader)
         {
@@ -706,7 +804,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     }
 
     /// <summary>Where each column of a dataset is in the rows of a file, going by the file's first line.</summary>
-    private static int[] PlacesIn(DelimitedTextRow first, string name, FileDataset definition)
+    private static int[] PlacesIn(DelimitedTextRow first, string name, FileSource definition)
     {
         var named = first.Cells.Select(cell => cell?.Trim() ?? "").ToArray();
         var places = new int[definition.Columns.Count];
@@ -753,7 +851,7 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
     /// set against the files its loads copied.
     /// </summary>
     private static IReadOnlyList<DatasetFile> FilesOf(
-        FileDataset definition, string directory, IReadOnlyList<DatasetFile> copied)
+        FileSource definition, string directory, IReadOnlyList<DatasetFile> copied)
     {
         var copiedAs = copied.ToDictionary(file => file.Name, StringComparer.Ordinal);
         var files = new List<DatasetFile>();
@@ -778,42 +876,76 @@ public sealed class FileDatasetController(ISqlDbController sql, AllowedDirectori
         return files.OrderBy(file => file.Name, StringComparer.Ordinal).ToArray();
     }
 
-    /// <summary>The files the loads of a dataset copied, each as it was then.</summary>
+    /// <summary>The files the loads of a data source of files copied, each as it was then.</summary>
     private async Task<IReadOnlyList<DatasetFile>> CopiedAsync(
-        string sourceId, string id, SqlContext? context, CancellationToken cancellationToken) =>
-        (await ReadAllAsync(DirectoryRegistry.Files, DirectoryRegistry.DatasetIs(sourceId, id), [], context, cancellationToken))
-        .Select(DirectoryRegistry.ToFile)
+        string sourceId, SqlContext? context, CancellationToken cancellationToken) =>
+        (await ReadAllAsync(FileSourceRegistry.Files, FileSourceRegistry.DatasetIs(sourceId, sourceId), [], context, cancellationToken))
+        .Select(FileSourceRegistry.ToFile)
         .ToArray();
 
-    /// <summary>The pattern of each dataset of files of a data source.</summary>
-    private async Task<IReadOnlyList<(string DatasetId, string Pattern)>> PatternsOfAsync(
-        string sourceId, SqlContext? context, CancellationToken cancellationToken) =>
-        (await ReadAllAsync(DirectoryRegistry.FileDatasets, DirectoryRegistry.OfSource(sourceId), [], context, cancellationToken))
-        .Select(row => (DirectoryRegistry.DatasetOf(row), DirectoryRegistry.PatternOf(row)))
-        .OrderBy(each => each.Item1, StringComparer.Ordinal)
-        .ToArray();
+    /// <summary>
+    /// The pattern of each data source that reads a directory of a connection, by the source's
+    /// ID in order. Two sources read the same directory when they name the same connection and
+    /// the same way from it, whatever the case of the letters.
+    /// </summary>
+    private async Task<IReadOnlyList<(string SourceId, string Pattern)>> PatternsInAsync(
+        string connectionId, string directory, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var readers = (await ReadAllAsync(
+                FileSourceRegistry.SourceDirectories, FileSourceRegistry.OnConnection(connectionId), [], context, cancellationToken))
+            .Select(FileSourceRegistry.ToSourceDirectory)
+            .Where(each => string.Equals(each.Directory, directory, StringComparison.OrdinalIgnoreCase))
+            .Select(each => each.SourceId)
+            .Order(StringComparer.Ordinal);
+        var patterns = new List<(string SourceId, string Pattern)>();
+        foreach (var sourceId in readers)
+        {
+            patterns.AddRange(
+                (await ReadAllAsync(
+                    FileSourceRegistry.FileSources, FileSourceRegistry.OfSource(sourceId), [], context, cancellationToken))
+                .Select(row => (sourceId, FileSourceRegistry.PatternOf(row))));
+        }
+
+        return patterns;
+    }
+
+    /// <summary>A directory of a connection, as the host knows it.</summary>
+    private async Task<string> ResolveAsync(
+        string connectionId, string directory, SqlContext? context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(directory);
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
+        var connection = await FileSourceRegistry.FindConnectionAsync(sql, connectionId, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Connection '{connectionId}' does not exist.");
+        return directories.Resolve(connection, directory);
+    }
+
+    /// <summary>How a message names the directory of a data source.</summary>
+    private static string PlaceOf(DataSource source) => source.Directory!.Length == 0
+        ? $"the directory of connection '{source.DirectoryConnectionId}'"
+        : $"directory {source.Directory} of connection '{source.DirectoryConnectionId}'";
 
     private async Task<DataSource> RequireSourceAsync(string sourceId, SqlContext? context, CancellationToken cancellationToken)
     {
-        await DirectoryRegistry.RequireAsync(sql, context, cancellationToken);
+        await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
         var source = await _sources.GetAsync(sourceId, context, cancellationToken)
             ?? throw new InvalidOperationException($"Data source '{sourceId}' does not exist.");
         return source.Type is DataSourceType.Directory
             ? source
             : throw new InvalidOperationException(
-                $"Data source '{sourceId}' is not a directory, so it has no files and no datasets of files.");
+                $"Data source '{sourceId}' is not a data source of files, so it has no files and no loads.");
     }
 
-    private async Task<FileDataset> RequireAsync(
-        string sourceId, string id, SqlContext? context, CancellationToken cancellationToken) =>
-        await GetAsync(sourceId, id, context, cancellationToken)
+    private async Task<FileSource> RequireAsync(string sourceId, SqlContext? context, CancellationToken cancellationToken) =>
+        await GetAsync(sourceId, context, cancellationToken)
         ?? throw new InvalidOperationException(
-            $"Dataset '{id}' of data source '{sourceId}' is not registered as a dataset of files.");
+            $"Data source '{sourceId}' has no table of the same ID that its files are copied into, so it was made " +
+            "before a data source of files became one feed. It is dropped and made again.");
 
     /// <summary>The directory of a data source, as the host knows it.</summary>
     private async Task<string> DirectoryOfAsync(DataSource source, SqlContext? context, CancellationToken cancellationToken)
     {
-        var connection = await DirectoryRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken)
+        var connection = await FileSourceRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken)
             ?? throw new InvalidOperationException(
                 $"Connection '{source.DirectoryConnectionId}', which data source '{source.Id}' is a directory of, no longer exists.");
         return directories.Resolve(connection, source.Directory!);

@@ -4,7 +4,7 @@ import { dataSourceKeys } from '../../api/dataSources'
 import {
   delimiterText,
   directoryKeys,
-  startDatasetLoad,
+  startSourceLoad,
   type DatasetFile,
   type DatasetFileState,
   type DatasetFiles,
@@ -16,7 +16,7 @@ import { EmptyState, ErrorNote, Loading } from '../../components/Feedback'
 import { Section } from '../../components/Section'
 import { counted, formatMoment, sizeText } from './files'
 
-// What only a dataset of files has on its page: when it was last copied, its files, its loads,
+// What only a source of files has on its page: when it was last copied, its files, its loads,
 // how its files are read, and the dialog that loads it.
 
 const stateBadges: Record<DatasetFileState, string> = {
@@ -44,7 +44,7 @@ function nextLoadText(files: DatasetFile[]): string {
 }
 
 /**
- * How fresh a dataset of files is, in a few words for the top of its page: that its rows are
+ * How fresh a source of files is, in a few words for the top of its page: that its rows are
  * a copy, as of when, and of how many files, or that nothing has been copied yet.
  */
 export function Freshness({ files, loads }: { files: DatasetFiles | undefined; loads: DatasetLoad[] | undefined }) {
@@ -90,7 +90,7 @@ interface DatasetFilesTabProps {
   loads: UseQueryResult<DatasetLoad[]>
 }
 
-/** The Files view of a dataset of files: its files, each with what it is to the dataset, and under them its loads. */
+/** The Files view of a source of files: its files, each with what it is to the source, and under them its loads. */
 export function DatasetFilesTab({ files, loads }: DatasetFilesTabProps) {
   if (files.isPending) {
     return <Loading label="Looking for the files…" />
@@ -128,7 +128,7 @@ export function DatasetFilesTab({ files, loads }: DatasetFilesTabProps) {
           <>
             {files.data.error === null && <p className="muted detail-note">{nextLoadText(listed)}</p>}
             <div className="panel">
-              <table className="grid plain" aria-label="Files of the dataset">
+              <table className="grid plain" aria-label="Files of the source">
                 <thead>
                   <tr>
                     <th scope="col">
@@ -185,7 +185,7 @@ export function DatasetFilesTab({ files, loads }: DatasetFilesTabProps) {
             <p className="muted detail-note">
               A file is new until a load has copied it, and changed when it has another size or was written at
               another time than when it was copied. One that is gone from the directory keeps its rows in the
-              dataset until a reload.
+              source until a reload.
             </p>
           </>
         )}
@@ -197,10 +197,10 @@ export function DatasetFilesTab({ files, loads }: DatasetFilesTabProps) {
         ) : loads.isError ? (
           <ErrorNote error={loads.error} onRetry={() => loads.refetch()} />
         ) : loads.data.length === 0 ? (
-          <p className="muted">The dataset has not been loaded yet. Load… at the top of the page copies its files.</p>
+          <p className="muted">The source has not been loaded yet. Load… at the top of the page copies its files.</p>
         ) : (
           <div className="panel">
-            <table className="grid plain" aria-label="Loads of the dataset">
+            <table className="grid plain" aria-label="Loads of the source">
               <thead>
                 <tr>
                   <th scope="col" className="num">
@@ -263,12 +263,12 @@ function loadText(load: DatasetLoad): string {
     load.rowsRemoved === 0
       ? ''
       : load.type === 'Reload'
-        ? `, in place of the ${counted(load.rowsRemoved, 'row')} the dataset held`
+        ? `, in place of the ${counted(load.rowsRemoved, 'row')} the source held`
         : `, in place of ${counted(load.rowsRemoved, 'row')} of the files that had changed`
   return `${copied}${removed}.`
 }
 
-/** How the files of a dataset are read, under its columns: which files, written how, and where each column is found. */
+/** How the files of a source are read, under its columns: which files, written how, and where each column is found. */
 export function HowFilesAreRead({ files }: { files: UseQueryResult<DatasetFiles> }) {
   return (
     <Section title="How the files are read">
@@ -319,8 +319,8 @@ export function HowFilesAreRead({ files }: { files: UseQueryResult<DatasetFiles>
             </table>
           </div>
           <p className="muted detail-note">
-            A file has no constraints or indexes. How the files of a dataset are read cannot be changed: the dataset
-            is removed and registered again.
+            A file has no constraints or indexes. Which files a source reads and how cannot be changed: the source
+            is deleted and made again.
           </p>
         </>
       )}
@@ -330,31 +330,31 @@ export function HowFilesAreRead({ files }: { files: UseQueryResult<DatasetFiles>
 
 interface LoadDialogProps {
   sourceId: string
-  datasetId: string
-  /** The files of the dataset as they are now, when they are known, which say what a load would copy. */
+  /** The files of the source as they are now, when they are known, which say what a load would copy. */
   files: DatasetFiles | undefined
   onClose: () => void
 }
 
 /**
- * Asks which load a dataset of files is to have, and why, and runs it. The load is run while
+ * Asks which load a source of files is to have, and why, and runs it. The load is run while
  * the dialog waits, and what came of it is said in the dialog: a load that failed is no error
  * of the page, since it was run and recorded, and copied nothing.
  */
-export function LoadDialog({ sourceId, datasetId, files, onClose }: LoadDialogProps) {
+export function LoadDialog({ sourceId, files, onClose }: LoadDialogProps) {
   const queryClient = useQueryClient()
   const formId = useId()
   const [type, setType] = useState<DatasetLoadType>('Incremental')
   const [why, setWhy] = useState('')
 
   const load = useMutation({
-    mutationFn: () => startDatasetLoad(sourceId, datasetId, type, why),
+    mutationFn: () => startSourceLoad(sourceId, type, why),
     onSettled: () => {
-      // What the dataset holds, its files, and its loads have all moved, whatever came of it.
-      void queryClient.invalidateQueries({ queryKey: directoryKeys.datasetFiles(sourceId, datasetId) })
-      void queryClient.invalidateQueries({ queryKey: directoryKeys.datasetLoads(sourceId, datasetId) })
-      void queryClient.invalidateQueries({ queryKey: ['data-sources', sourceId, 'dataset-rows', datasetId] })
-      void queryClient.invalidateQueries({ queryKey: dataSourceKeys.dataset(sourceId, datasetId), exact: true })
+      // What the source holds, its files, and its loads have all moved, whatever came of it. Its table is
+      // its one dataset, and has its ID.
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.sourceFiles(sourceId) })
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.sourceLoads(sourceId) })
+      void queryClient.invalidateQueries({ queryKey: ['data-sources', sourceId, 'dataset-rows', sourceId] })
+      void queryClient.invalidateQueries({ queryKey: dataSourceKeys.dataset(sourceId, sourceId), exact: true })
     },
   })
 
@@ -367,7 +367,7 @@ export function LoadDialog({ sourceId, datasetId, files, onClose }: LoadDialogPr
   const present = listed.filter((file) => file.state !== 'Gone').length
 
   return (
-    <Dialog title={`Load dataset ${datasetId}`} onClose={onClose}>
+    <Dialog title={`Load ${sourceId}`} onClose={onClose}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         <div className="dialog-body">
           {load.data ? (
@@ -380,7 +380,7 @@ export function LoadDialog({ sourceId, datasetId, files, onClose }: LoadDialogPr
             ) : (
               <div className="note error" role="alert">
                 <p>
-                  <strong>Load {load.data.number} failed, and copied nothing.</strong> The dataset holds what it held
+                  <strong>Load {load.data.number} failed, and copied nothing.</strong> The source holds what it held
                   before.
                 </p>
                 <p>{load.data.error}</p>
@@ -403,7 +403,7 @@ export function LoadDialog({ sourceId, datasetId, files, onClose }: LoadDialogPr
                 <p className="field-hint">
                   {type === 'Incremental'
                     ? `The files that are new, and those that have changed since they were copied, whose rows are replaced. The rows of a file that is gone stay. ${files ? nextLoadText(listed) : ''}`
-                    : `Every file that is in the directory now, in place of everything the dataset holds, so that it holds what the directory holds and nothing else.${files ? ` That is ${counted(present, 'file')} now.` : ''}`}
+                    : `Every file that is in the directory now, in place of everything the source holds, so that it holds what the directory holds and nothing else.${files ? ` That is ${counted(present, 'file')} now.` : ''}`}
                 </p>
               </div>
 
@@ -413,7 +413,7 @@ export function LoadDialog({ sourceId, datasetId, files, onClose }: LoadDialogPr
                   <span className="field-kind">Optional</span>
                 </label>
                 <textarea id={`${formId}-why`} rows={2} value={why} onChange={(event) => setWhy(event.target.value)} />
-                <p className="field-hint">Kept with the load, in the list of the dataset's loads.</p>
+                <p className="field-hint">Kept with the load, in the list of the source's loads.</p>
               </div>
 
               <p className="muted">

@@ -1,0 +1,43 @@
+{
+  "root": {
+    "id": "orders",
+    "kind": "aggregate",
+    "source": {
+      "population": "orders"
+    },
+    "attributes": [
+      {
+        "id": "all",
+        "attribute": "order-count"
+      },
+      {
+        "id": "total",
+        "attribute": "total-amount"
+      },
+      {
+        "id": "average",
+        "attribute": "average-amount"
+      },
+      {
+        "id": "open",
+        "attribute": "open-count"
+      },
+      {
+        "id": "open-amount",
+        "attribute": "open-amount"
+      },
+      {
+        "id": "rate",
+        "attribute": "open-rate"
+      },
+      {
+        "id": "at-once",
+        "attribute": "open-rate-at-once"
+      },
+      {
+        "id": "overdue",
+        "attribute": "overdue-open-amount"
+      }
+    ]
+  }
+}

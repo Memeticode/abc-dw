@@ -23,8 +23,10 @@ namespace AbcDw;
 /// this database.
 /// </para>
 /// <para>
-/// <see cref="DataSourceController"/> creates and drops data sources, and registers and
-/// removes their datasets. What a source and its datasets are is recorded in the
+/// <see cref="DataSourceController"/> reads data sources and their datasets, whatever they
+/// read. <see cref="DatabaseSourceController"/> creates and drops those that read a database,
+/// and registers and removes their datasets, and <see cref="FileSourceController"/> makes,
+/// loads, and drops those of files. What a source and its datasets are is recorded in the
 /// <c>data_source_registry</c> schema.
 /// </para>
 /// </remarks>
@@ -125,6 +127,14 @@ public sealed class DataSource
 
     /// <summary>The name of the link a linked source reads its database through.</summary>
     public string Link => LinkOf(Id);
+
+    /// <summary>
+    /// A relation behind one of the source's datasets, as it is written in messages: with the
+    /// database it is in, for a source that reads one on another server.
+    /// </summary>
+    internal string RelationText(SqlObjectName relation) => ConnectionId is null
+        ? $"{relation.Schema}.{relation.Name}"
+        : $"{relation.Schema}.{relation.Name} in database {Database}";
 
     /// <summary>The schema of the data source with the given ID.</summary>
     public static string SchemaOf(string id) => SchemaPrefix + id;
@@ -240,7 +250,7 @@ public enum DataSourceType
     /// <summary>
     /// The files of one directory, under the directory of a <see cref="DirectoryConnection"/>.
     /// Registering files as a dataset creates a table and a view over it, and a load copies
-    /// the rows of the files into the table, as <see cref="FileDataset"/> describes.
+    /// the rows of the files into the table, as <see cref="FileSource"/> describes.
     /// </summary>
     Directory,
 }

@@ -57,9 +57,9 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
         };
         await new DataConnectionController(Controller).CreateAsync(connection, new SqlSecret(_reader.Password));
         _source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = remote };
-        var sources = new DataSourceController(Controller);
-        await sources.CreateAsync(_source);
-        await sources.RegisterAsync(_source.Id, "items", new SqlObjectName("public", "items"), [new("id"), new("label")]);
+        var databases = new DatabaseSourceController(Controller);
+        await databases.CreateAsync(_source);
+        await databases.RegisterAsync(_source.Id, "items", new SqlObjectName("public", "items"), [new("id"), new("label")]);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -299,7 +299,7 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
             GRANT SELECT ON public.loose TO "{_reader.Name}";
             """,
             remote);
-        await new DataSourceController(Controller).RegisterAsync(_source.Id, "loose", new SqlObjectName("public", "loose"), [new("id"), new("label")]);
+        await new DatabaseSourceController(Controller).RegisterAsync(_source.Id, "loose", new SqlObjectName("public", "loose"), [new("id"), new("label")]);
         var semantic = new AbcDw.Semantic.SemanticController(Controller);
         await semantic.SaveAsync(new AbcDw.Semantic.Population
         {

@@ -25,7 +25,8 @@ interface End {
  * from its name until it is typed. The form holds what the population is and where it is read
  * from as one: the dataset that holds one row for each entity, and beside each field the
  * column it is read from. The fields of each entity are one list, in the order they are shown
- * in, and what is said of all of them together is another. A population can be defined with
+ * in, and what is said of all of them together, its segments, subsets, and attributes, is
+ * another. A population can be defined with
  * no dataset, and be given one later. The two are saved as one change. Whether what was
  * filled in holds together is for the server to say, in its own words, and the form stays
  * open with them until it does.
@@ -118,6 +119,10 @@ export function PopulationDialog({
         : (others.find((each) => each.pluralId === pluralId)?.entityRelationFields ?? [])
     return fields.filter((field) => ownSingular !== '' && field.target === ownSingular && field.id !== '').map((field) => ({ id: field.id, label: field.id }))
   }
+
+  // The population as the form says it now, which is what its formulas are written against: a field that was added
+  // or given another ID is there to name before it is saved.
+  const asTheFormHasIt = populationOf(draft)
 
   // The fields that can stand for one of them: those that hold one plain value.
   const representable = draft.fields
@@ -280,7 +285,7 @@ export function PopulationDialog({
             onChoose={choose}
           />
 
-          <FormulaHelp />
+          <FormulaHelp of={asTheFormHasIt} populations={[...others, asTheFormHasIt]} />
 
           <EntityFieldDrafts
             drafts={draft.fields}

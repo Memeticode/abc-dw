@@ -68,15 +68,15 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
     /// <summary>The tools for files that read, in the order they are listed.</summary>
     protected static readonly string[] FileReadingTools =
     [
-        "directory_connection_list", "directory_connection_state", "directories_allowed", "data_source_files",
-        "data_source_file_preview", "dataset_files", "dataset_loads",
+        "directory_connection_list", "directory_connection_state", "directories_allowed", "directory_contents",
+        "directory_file_preview", "file_source_files", "file_source_loads",
     ];
 
     /// <summary>The tools for files that change something, in the order they are listed.</summary>
     protected static readonly string[] FileChangingTools =
     [
-        "directory_connection_create", "directory_connection_change", "directory_connection_drop", "file_dataset_register",
-        "dataset_load_start",
+        "directory_connection_create", "directory_connection_change", "directory_connection_drop", "file_source_create",
+        "file_source_load_start",
     ];
 
     /// <summary>The tools for transformations and refreshes that read, which every role has.</summary>

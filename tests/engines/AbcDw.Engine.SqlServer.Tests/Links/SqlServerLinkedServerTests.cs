@@ -372,9 +372,10 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         await new DataConnectionController(Controller).CreateAsync(connection, Password);
         var source = new DataSource { Id = SqlEngineFixture.Unique("src"), ConnectionId = connection.Id, Database = _remote.Database };
         var sources = new DataSourceController(Controller);
-        await sources.CreateAsync(source);
+        var databases = new DatabaseSourceController(Controller);
+        await databases.CreateAsync(source);
 
-        var columns = (await sources.GetRelationColumnsAsync(source, places))!;
+        var columns = (await databases.GetRelationColumnsAsync(source, places))!;
         Assert.Equal(
             ["Id:Int32", "Name:String", "Spot:Geography", "FloorPlan:Geometry"],
             columns.Select(column => $"{column.Name}:{column.Column?.DataKind}"));
@@ -384,16 +385,16 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
             [2, "Arc", "CIRCULARSTRING (4 51, 4.5 51.5, 5 51)", null],
             [3, "Nothing", null, null],
         ];
-        Assert.Equal(expected, (await sources.GetRelationRowsAsync(source, places, 10))!.Rows.Select(row => row.ToArray()).ToArray());
+        Assert.Equal(expected, (await databases.GetRelationRowsAsync(source, places, 10))!.Rows.Select(row => row.ToArray()).ToArray());
 
-        await sources.RegisterAsync(source.Id, "places", places, [new("Id"), new("Name"), new("Spot"), new("FloorPlan")]);
+        await databases.RegisterAsync(source.Id, "places", places, [new("Id"), new("Name"), new("Spot"), new("FloorPlan")]);
         var dataset = (await sources.GetDatasetAsync(source.Id, "places"))!;
         Assert.Equal(expected, (await sources.GetRowsAsync(dataset, 10)).Rows.Select(row => row.ToArray()).ToArray());
         Assert.Empty(await sources.GetProblemsAsync(dataset));
 
         // An area that is the larger side of its ring there is refused, with the reason.
         var half = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => sources.GetRelationRowsAsync(source, new SqlObjectName("dbo", "Halves"), 10));
+            () => databases.GetRelationRowsAsync(source, new SqlObjectName("dbo", "Halves"), 10));
         Assert.EndsWith(
             "A shape of column Area covers more than half the earth. An area on the earth is the smaller side of its ring " +
             "here, whichever way round the ring is written.",
@@ -580,9 +581,10 @@ public sealed class SqlServerLinkedServerTests(SqlServerFixture sqlServer) : IAs
         };
         await new DataConnectionController(Controller).CreateAsync(connection, Password);
         var sources = new DataSourceController(Controller);
+        var databases = new DatabaseSourceController(Controller);
         var source = new DataSource { Id = SqlEngineFixture.Unique("sales"), ConnectionId = connection.Id, Database = _remote.Database };
-        await sources.CreateAsync(source);
-        await sources.RegisterAsync(source.Id, "orders", Orders, [new("OrderId"), new("Customer"), new("PlacedAt")]);
+        await databases.CreateAsync(source);
+        await databases.RegisterAsync(source.Id, "orders", Orders, [new("OrderId"), new("Customer"), new("PlacedAt")]);
 
         Assert.Null(await sources.GetReadRefusalAsync((await sources.GetDatasetAsync(source.Id, "orders"))!));
         var rows = await new DataTransformationController(Controller).PreviewRowsAsync(

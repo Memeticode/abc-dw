@@ -142,7 +142,7 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(["2026"], Of(years, "group"));
         Assert.Equal(["10"], Of(years, "calls"));
 
-        // A rank is for a segment: it is no field of one call, no filter of a field that leads to calls, and no filter of a query.
+        // A rank is for a segment: it is no field of one call, no condition a field takes some of the calls by, and no filter of a query.
         var asAField = calls.DeepClone().AsObject();
         asAField["entityAttributeFields"]!.AsArray().Add(new JsonObject { ["id"] = "tenth", ["kind"] = "integer", ["expression"] = "decile(duration)" });
         var noField = await ReadAsync(
@@ -151,14 +151,16 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
             "The expression of field 'tenth' of entity 'call' ranks each one among the members of a population",
             noField["detail"]!.GetValue<string>());
         var people = layer["populations"]!.AsArray().Single(population => population!["pluralId"]!.GetValue<string>() == "people")!.DeepClone().AsObject();
-        people["entityPopulationFields"] = new JsonArray(new JsonObject
-        {
-            ["id"] = "long-calls", ["target"] = "calls", ["relation"] = "person", ["filter"] = "equals(decile(duration), 10)",
-        });
+        people["entityPopulationFields"] = new JsonArray(
+            new JsonObject { ["id"] = "calls-placed", ["target"] = "calls", ["relation"] = "person" },
+            new JsonObject { ["id"] = "long-calls", ["target"] = "calls", ["expression"] = "calls-placed.where(equals(decile(duration), 10))" });
         var noCondition = await ReadAsync(
             await own.Client.PutAsJsonAsync("/api/semantic/populations/people", new { definition = people }), HttpStatusCode.BadRequest);
-        Assert.StartsWith(
-            "The filter of field 'long-calls' of entity 'person' ranks each thing among the others", noCondition["detail"]!.GetValue<string>());
+        Assert.Equal(
+            "The expression of field 'long-calls' of entity 'person' cannot be read. The operation 'where' was given the rank of each " +
+            "member among the others, and it is the condition that says which entities there are. A rank is what a segment tells the " +
+            "members apart by. (At character 20.)",
+            noCondition["detail"]!.GetValue<string>());
         var noFilter = await ReadAsync(
             await own.Client.PostAsJsonAsync(Path, new { query = Calls("equals(quartile(duration), 4)") }), HttpStatusCode.BadRequest);
         Assert.Equal("InvalidQuery", noFilter["code"]!.GetValue<string>());
@@ -391,7 +393,7 @@ public sealed class SemanticQueryApiTests(ApiFixture api) : ApiTests(api)
             await SaveAsync(
                 Said("twice-mean", "number", "multiply(mean-amount, 2)"),
                 Said("mean-amount", "number", "divide(total-amount, order-count)"),
-                Said("spread", "number", "subtract(maximum(amount), minimum(amount))"),
+                Said("spread", "number", "subtract(members().maximum(amount), members().minimum(amount))"),
                 Said("is-busy", "boolean", "greater-than(order-count, 2)")),
             HttpStatusCode.OK);
 

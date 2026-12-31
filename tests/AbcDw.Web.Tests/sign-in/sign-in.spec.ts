@@ -204,7 +204,7 @@ test('an administrator adds a user, who chooses a password of their own and is o
   await ben.goto('/data-sources')
   await expect(ben.getByRole('heading', { name: 'Nothing selected' })).toBeVisible()
   await expect(ben).toHaveURL(/\/data-sources$/)
-  await expect(sources(ben).getByRole('heading')).toHaveText(['Databases', 'Directories'])
+  await expect(sources(ben).getByRole('heading')).toHaveText(['Databases', 'Files'])
   await expect(sources(ben).getByRole('link', { name: 'This database' })).toBeVisible()
   await expect(sources(ben).getByRole('link', { name: 'Connections', exact: true })).toHaveCount(0)
   await ben.goto('/data-sources/connections')

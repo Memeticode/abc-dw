@@ -36,8 +36,8 @@ test('a population field is added as a formula that is typed, and is worked out 
         ],
         keyFields: ['id'],
         populationAttributeFields: [
-          { id: 'order-count', kind: 'integer', expression: 'count()' },
-          { id: 'total-amount', kind: 'number', expression: 'sum(amount)' },
+          { id: 'order-count', kind: 'integer', expression: 'members().count()' },
+          { id: 'total-amount', kind: 'number', expression: 'members().sum(amount)' },
         ],
       },
       mapping: {

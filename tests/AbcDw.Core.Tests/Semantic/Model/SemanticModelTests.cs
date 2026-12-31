@@ -49,7 +49,7 @@ public sealed class SemanticModelTests
     private static SemanticModel Model(params Population[] populations) =>
         new() { Populations = populations.Length > 0 ? populations : [Customers(), SalesOrders()] };
 
-    private static string Refusal(SemanticModel model) => Assert.Throws<ArgumentException>(model.Check).Message;
+    private static string Refusal(SemanticModel model) => Assert.ThrowsAny<ArgumentException>(model.Check).Message;
 
     [Fact]
     public void AModelWhoseDefinitionsAgreePasses()
@@ -241,28 +241,32 @@ public sealed class SemanticModelTests
     [Fact]
     public void AFieldThatLeadsToManyCanSayWhichOfThemItLeadsTo()
     {
-        static EntityPopulationField Orders(string id, Expression? filter) =>
-            new() { Id = id, Target = "sales-orders", Relation = "customer", Filter = filter };
+        // All the orders of a customer by the relation field that leads back, and some of them by a condition that
+        // an expression takes them by.
+        var all = new EntityPopulationField { Id = "orders", Target = "sales-orders", Relation = "customer" };
+        static EntityPopulationField Some(string id, Expression condition) =>
+            new() { Id = id, Target = "sales-orders", Expression = CallFixture.Where("orders", condition) };
         var open = Apply("equals", Field("status"), Value(ValueKind.Text, "open"));
 
         // All the orders of a customer, and the open ones among them: two fields that lead to entities of the same population.
-        Model(Customers(populationFields: [Orders("orders", null), Orders("open-orders", open)]), SalesOrders()).Check();
+        Model(Customers(populationFields: [all, Some("open-orders", open)]), SalesOrders()).Check();
 
-        // The filter is about one of the entities the field leads to: it names fields of theirs, and not of the customer.
+        // The condition is about one of the entities the field leads to: it names fields of theirs, and not of the customer.
         Assert.Equal(
-            "The expression of the filter of field 'open-orders' of entity 'customer' cannot be read. The path 'country' cannot " +
+            "The expression of field 'open-orders' of entity 'customer' cannot be read. The path 'country' cannot " +
             "be followed: entity 'sales-order' has no field 'country'.",
             Refusal(Model(
                 Customers(populationFields:
                 [
-                    Orders("open-orders", Apply("equals", Field("country"), Value(ValueKind.Text, "NL"))),
+                    all, Some("open-orders", Apply("equals", Field("country"), Value(ValueKind.Text, "NL"))),
                 ]),
                 SalesOrders())));
 
         // It is true or false for each of them.
         Assert.StartsWith(
-            "The filter of field 'open-orders' of entity 'customer' must be true or false for each thing the field leads to, and its expression gives ",
-            Refusal(Model(Customers(populationFields: [Orders("open-orders", Field("status"))]), SalesOrders())));
+            "The expression of field 'open-orders' of entity 'customer' cannot be read. The operation 'where' takes a condition, " +
+            "which is true or false for one of the entities, and was given Text.",
+            Refusal(Model(Customers(populationFields: [all, Some("open-orders", Field("status"))]), SalesOrders())));
     }
 
     // The population a reference names
@@ -322,7 +326,7 @@ public sealed class SemanticModelTests
         Assert.Equal(
             "Field 'total-calls' " + field + "is Text for all the members together, and its expression gives Integer for " +
             "all the members together.",
-            Refusal(Says(attribute: new() { Id = "total-calls", Kind = ValueKind.Text, Expression = Apply("count") })));
+            Refusal(Says(attribute: new() { Id = "total-calls", Kind = ValueKind.Text, Expression = CallFixture.Members("count") })));
         Assert.Equal(
             "Field 'duration' " + field + "is Number for all the members together, and its expression gives Number for each member.",
             Refusal(Says(attribute: new() { Id = "duration", Kind = ValueKind.Number, Expression = Field("duration") })));
@@ -358,7 +362,7 @@ public sealed class SemanticModelTests
             EntityPopulationFields =
             [
                 new() { Id = "calls", Target = "calls", Relation = "person" },
-                new() { Id = "hot-calls", Target = "calls", Relation = "person", Filter = IsHot },
+                new() { Id = "hot-calls", Target = "calls", Expression = CallFixture.Where("calls", IsHot) },
             ],
         };
         return new() { Populations = [people, Calls] };

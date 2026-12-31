@@ -3,20 +3,19 @@ using Xunit;
 
 namespace AbcDw.Core.Tests.Data.Source;
 
-public sealed class FileDatasetTests
+public sealed class FileSourceTests
 {
-    private static FileDatasetColumn Column(string name, string? header = null, int? position = null) =>
+    private static FileSourceColumn Column(string name, string? header = null, int? position = null) =>
         new(new SqlColumn { Name = new(name), DataKind = SqlDataKind.String }, header, position);
 
-    private static FileDataset Dataset(
+    private static FileSource Dataset(
         string pattern = "orders_*.csv",
         bool hasHeader = true,
         char delimiter = ',',
         char? quote = '"',
-        params FileDatasetColumn[] columns) => new()
+        params FileSourceColumn[] columns) => new()
     {
-        SourceId = "exports",
-        Id = "orders",
+        SourceId = "orders",
         Pattern = pattern,
         HasHeader = hasHeader,
         Delimiter = delimiter,
@@ -27,13 +26,13 @@ public sealed class FileDatasetTests
     [Fact]
     public void DatasetHasTheColumnsOfItsFilesAndThenItsTwoOwn()
     {
-        var dataset = Dataset().ToDataset(new DataSource { Id = "exports", DirectoryConnectionId = "share", Directory = "" });
+        var dataset = Dataset().ToDataset(new DataSource { Id = "orders", DirectoryConnectionId = "share", Directory = "" });
 
         Assert.Equal(
             new[] { "order_id", "customer", "_source_file", "_loaded_at" },
             dataset.Columns.Select(column => column.Name.Name).ToArray());
-        Assert.Equal(new SqlObjectName("ingest_exports", "orders"), dataset.BackingRelation);
-        Assert.Equal(new SqlObjectName("source_exports", "orders"), dataset.Relation);
+        Assert.Equal(new SqlObjectName("ingest_orders", "orders"), dataset.BackingRelation);
+        Assert.Equal(new SqlObjectName("source_orders", "orders"), dataset.Relation);
         Assert.All(dataset.Columns.TakeLast(2), column => Assert.False(column.IsNullable));
     }
 
@@ -59,7 +58,7 @@ public sealed class FileDatasetTests
         Dataset(delimiter: '\t', quote: null).Check();
     }
 
-    public static TheoryData<string, FileDataset, string> Refused => new()
+    public static TheoryData<string, FileSource, string> Refused => new()
     {
         { "no pattern", Dataset(pattern: " "), "needs the name of its file" },
         { "a pattern that names a directory", Dataset(pattern: "2026/orders_*.csv"), "names no directory" },
@@ -69,7 +68,7 @@ public sealed class FileDatasetTests
         {
             "a column named as one of its own",
             Dataset(columns: [Column("_SOURCE_FILE", "File")]),
-            "Every dataset of files has the columns _source_file and _loaded_at of its own."
+            "Every data source of files has the columns _source_file and _loaded_at of its own."
         },
         {
             "a column listed twice",
@@ -101,7 +100,7 @@ public sealed class FileDatasetTests
 
     [Theory]
     [MemberData(nameof(Refused))]
-    public void DatasetThatBreaksARuleIsRefusedWithTheRule(string scenario, FileDataset dataset, string reason)
+    public void DatasetThatBreaksARuleIsRefusedWithTheRule(string scenario, FileSource dataset, string reason)
     {
         _ = scenario;
 
@@ -122,7 +121,7 @@ public sealed class FileDatasetTests
     [InlineData("", null)]
     public void ColumnIsNamedFromWhatTheFirstLineOfAFileCallsIt(string header, string? name)
     {
-        Assert.Equal(name, FileDataset.ColumnNameOf(header));
+        Assert.Equal(name, FileSource.ColumnNameOf(header));
     }
 }
 

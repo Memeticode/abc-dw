@@ -11,6 +11,8 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
 {
     private DataSourceController Sources => new(Controller);
 
+    private DatabaseSourceController Databases => new(Controller);
+
     private static readonly SqlColumnName OrderId = new("order_id");
     private static readonly SqlColumnName Amount = new("amount");
 
@@ -37,9 +39,9 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
     private async Task<(DataSource Source, SqlObjectName Orders)> RegisterOrdersAsync()
     {
         var source = new DataSource { Id = Unique("erp") };
-        await Sources.CreateAsync(source);
+        await Databases.CreateAsync(source);
         var orders = await CreateOrdersAsync();
-        await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId, Amount]);
+        await Databases.RegisterAsync(source.Id, "orders", orders, [OrderId, Amount]);
         return (source, orders);
     }
 
@@ -51,8 +53,8 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         var described = new DataSource { Id = Unique("erp"), Description = "The tills of every shop.\nRead nightly." };
         var plain = new DataSource { Id = Unique("crm") };
 
-        await Sources.CreateAsync(described, By("ada", "A new system"));
-        await Sources.CreateAsync(plain);
+        await Databases.CreateAsync(described, By("ada", "A new system"));
+        await Databases.CreateAsync(plain);
 
         Assert.Equal("The tills of every shop.\nRead nightly.", (await Sources.GetAsync(described.Id))!.Description);
         Assert.Null((await Sources.GetAsync(plain.Id))!.Description);
@@ -97,14 +99,14 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
     public async Task DroppingASourceRemovesTheRevisionsOfItsDescription()
     {
         var source = new DataSource { Id = Unique("erp"), Description = "The tills." };
-        await Sources.CreateAsync(source);
+        await Databases.CreateAsync(source);
         await Sources.SetDescriptionAsync(source.Id, "The tills of every shop.");
 
-        await Sources.DropAsync(source.Id);
+        await Databases.DropAsync(source.Id);
 
         // A source created again under the ID starts with none.
         Assert.Empty(await Sources.GetDescriptionsAsync(source.Id));
-        await Sources.CreateAsync(new DataSource { Id = source.Id });
+        await Databases.CreateAsync(new DataSource { Id = source.Id });
         Assert.Null((await Sources.GetAsync(source.Id))!.Description);
     }
 
@@ -114,11 +116,11 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
     public async Task ADatasetIsRegisteredWithADescriptionWhichIsListedWithIt()
     {
         var source = new DataSource { Id = Unique("erp") };
-        await Sources.CreateAsync(source);
+        await Databases.CreateAsync(source);
         var orders = await CreateOrdersAsync();
 
-        await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId], "Every order rung up.", context: By("ada"));
-        await Sources.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
+        await Databases.RegisterAsync(source.Id, "orders", orders, [OrderId], "Every order rung up.", context: By("ada"));
+        await Databases.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
 
         Assert.Equal("Every order rung up.", (await Sources.GetDatasetAsync(source.Id, "orders"))!.Description);
         Assert.Equal(
@@ -136,7 +138,7 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
     public async Task ADatasetsDescriptionIsGivenChangedAndTakenAwayAndEachDatasetHasRevisionsOfItsOwn()
     {
         var (source, orders) = await RegisterOrdersAsync();
-        await Sources.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
+        await Databases.RegisterAsync(source.Id, "amounts", await CreateAmountsAsync(orders), [Amount]);
 
         await Sources.SetDatasetDescriptionAsync(source.Id, "orders", "Orders.", By("ada", "Say what it holds"));
         await Sources.SetDatasetDescriptionAsync(source.Id, "amounts", "What orders came to.");
@@ -161,11 +163,11 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         await Sources.SetDatasetDescriptionAsync(source.Id, "orders", "Orders.");
         await Sources.SetDatasetDescriptionAsync(source.Id, "orders", "Every order rung up.");
 
-        await Sources.RemoveAsync(source.Id, "orders");
+        await Databases.RemoveAsync(source.Id, "orders");
 
         // A dataset registered again under the ID starts with none.
         Assert.Empty(await Sources.GetDatasetDescriptionsAsync(source.Id, "orders"));
-        await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId], "Orders, again.");
+        await Databases.RegisterAsync(source.Id, "orders", orders, [OrderId], "Orders, again.");
         Assert.Equal(1, Assert.Single(await Sources.GetDatasetDescriptionsAsync(source.Id, "orders")).Revision);
     }
 
@@ -216,9 +218,9 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         var nullCharacter = await Assert.ThrowsAsync<ArgumentException>(
             () => Sources.SetDatasetDescriptionAsync(source.Id, "orders", "Orders\0."));
         var saysNothing = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.CreateAsync(new DataSource { Id = Unique("crm"), Description = "  " }));
+            () => Databases.CreateAsync(new DataSource { Id = Unique("crm"), Description = "  " }));
         var registeredSayingNothing = await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.RegisterAsync(source.Id, "amounts", amounts, [Amount], "\n"));
+            () => Databases.RegisterAsync(source.Id, "amounts", amounts, [Amount], "\n"));
         var noSource = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Sources.SetDescriptionAsync(missing, "Gone."));
         var noDataset = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -297,15 +299,15 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         await Engine.CommentOnRelationAsync(blank, "   ");
         await Engine.CommentOnColumnAsync(bare, "amount", "A column's, not the table's.");
 
-        Assert.Equal("Every order the tills rang up.\nOne row each.", await Sources.GetRelationCommentAsync(source, orders));
-        Assert.Equal("The orders, by number.", await Sources.GetRelationCommentAsync(source, summary));
-        Assert.Null(await Sources.GetRelationCommentAsync(source, bare));
-        Assert.Null(await Sources.GetRelationCommentAsync(source, blank));
-        Assert.Null(await Sources.GetRelationCommentAsync(source, new SqlObjectName(schema, "missing")));
+        Assert.Equal("Every order the tills rang up.\nOne row each.", await Databases.GetRelationCommentAsync(source, orders));
+        Assert.Equal("The orders, by number.", await Databases.GetRelationCommentAsync(source, summary));
+        Assert.Null(await Databases.GetRelationCommentAsync(source, bare));
+        Assert.Null(await Databases.GetRelationCommentAsync(source, blank));
+        Assert.Null(await Databases.GetRelationCommentAsync(source, new SqlObjectName(schema, "missing")));
 
         // The dataset's own view has none, and the users' description changes nothing there.
         await Sources.SetDatasetDescriptionAsync(source.Id, "orders", "Orders.");
-        Assert.Equal("Every order the tills rang up.\nOne row each.", await Sources.GetRelationCommentAsync(source, orders));
+        Assert.Equal("Every order the tills rang up.\nOne row each.", await Databases.GetRelationCommentAsync(source, orders));
         Assert.Null(await Controller.QueryAsync(new GetRelationCommentQuery(SourceDataset.RelationOf(source.Id, "orders"))));
     }
 
@@ -315,6 +317,6 @@ public abstract class DataSourceDescriptionContractTests(SqlEngineFixture engine
         var (source, _) = await RegisterOrdersAsync();
 
         await Assert.ThrowsAsync<ArgumentException>(
-            () => Sources.GetRelationCommentAsync(source, SourceDataset.RelationOf(source.Id, "orders")));
+            () => Databases.GetRelationCommentAsync(source, SourceDataset.RelationOf(source.Id, "orders")));
     }
 }

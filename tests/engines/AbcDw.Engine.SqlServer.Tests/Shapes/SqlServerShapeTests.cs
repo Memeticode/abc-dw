@@ -195,10 +195,11 @@ public sealed class SqlServerShapeTests(SqlServerFixture sqlServer)
             """,
             database.Connection.Database);
         var sources = new DataSourceController(database);
+        var databases = new DatabaseSourceController(database);
         var source = new DataSource { Id = SqlEngineFixture.Unique("erp") };
-        await sources.CreateAsync(source);
+        await databases.CreateAsync(source);
 
-        await sources.RegisterAsync(source.Id, "places", places, [new("id"), new("spot"), new("floor_plan")]);
+        await databases.RegisterAsync(source.Id, "places", places, [new("id"), new("spot"), new("floor_plan")]);
 
         var dataset = (await sources.GetDatasetAsync(source.Id, "places"))!;
         Assert.Equal(

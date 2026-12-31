@@ -51,7 +51,7 @@ public sealed class SourceDataset
     /// It is the users' own, and is kept in the registry, with every revision of it, as a
     /// <see cref="DataSourceDescriptionRevision"/> each. The comment the database that supplies
     /// the rows may keep with the backing relation is the source's: it is read there, as
-    /// <see cref="DataSourceController.GetRelationCommentAsync"/> reads it, and never written.
+    /// <see cref="DatabaseSourceController.GetRelationCommentAsync"/> reads it, and never written.
     /// A dataset can be registered with a description, and
     /// <see cref="DataSourceController.SetDatasetDescriptionAsync"/> gives one that is
     /// registered another.

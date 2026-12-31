@@ -1086,7 +1086,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
             Columns = [Column("customer", SqlDataKind.String, isNullable: false, maxLength: 40)],
             KeyColumns = [new("customer")],
         }));
-        await Sources.RegisterAsync(orders.Source.Id, "customers", customers, [new("customer")]);
+        await Databases.RegisterAsync(orders.Source.Id, "customers", customers, [new("customer")]);
         await Validations.AddAsync(new DataValidation
         {
             Subject = SubjectOf(sales),
@@ -1098,7 +1098,7 @@ public abstract class DataValidationContractTests(SqlEngineFixture engine) : Tra
         });
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Sources.RemoveAsync(orders.Source.Id, "customers"));
+            () => Databases.RemoveAsync(orders.Source.Id, "customers"));
 
         Assert.Contains($"view validation.{sales.Id}__r0002 reads it", refusal.Message);
         Assert.Equal(3, (await Validations.CheckAsync(SubjectOf(sales), 2)).FailingRows);

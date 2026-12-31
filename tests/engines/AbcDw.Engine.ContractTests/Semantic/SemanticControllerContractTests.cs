@@ -1,3 +1,4 @@
+using AbcDw.Core.Tests.Semantic;
 using AbcDw.Semantic;
 using Xunit;
 
@@ -27,7 +28,7 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         EntityPopulationFields =
         [
             new() { Id = "orders", Target = "sales-orders", Relation = "customer" },
-            new() { Id = "open-orders", Target = "sales-orders", Relation = "customer", Filter = IsOpen },
+            new() { Id = "open-orders", Target = "sales-orders", Expression = CallFixture.Where("orders", IsOpen) },
         ],
         KeyFields = ["customer-number"],
     };
@@ -88,7 +89,9 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         Assert.Equal(["customers", "sales-orders"], layer.Model.Populations.Select(population => population.PluralId));
         Assert.Equal(SemanticDocument.Write(Customer), SemanticDocument.Write(layer.Model.FindByPlural("customers")!));
         Assert.Equal(SemanticDocument.Write(SalesOrderWithAll), SemanticDocument.Write(layer.Model.FindByPlural("sales-orders")!));
-        Assert.Equal("equals", Assert.IsType<FunctionExpression>(layer.Model.FindByPlural("customers")!.EntityPopulationFields[1].Filter).Function);
+        var open = Assert.IsType<OperationExpression>(layer.Model.FindByPlural("customers")!.EntityPopulationFields[1].Expression);
+        Assert.Equal("where", open.Operation);
+        Assert.Equal("equals", Assert.IsType<FunctionExpression>(Assert.Single(open.Arguments)).Function);
         Assert.Empty(layer.PopulationMappings);
     });
 
@@ -130,14 +133,14 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
             EntityRelationFields = SalesOrder.EntityRelationFields,
             KeyFields = ["order-number"],
         };
-        var leavesAFilterHanging = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(withoutStatus));
+        var leavesAConditionHanging = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(withoutStatus));
 
         Assert.Equal("Field 'orders' of entity 'customer' leads to population 'sales-orders', which the model does not have.", noPopulation.Message);
         Assert.StartsWith("Entity 'product' needs at least one key field", brokenRule.Message);
         Assert.Equal(
-            "The expression of the filter of field 'open-orders' of entity 'customer' cannot be read. The path 'status' cannot be " +
+            "The expression of field 'open-orders' of entity 'customer' cannot be read. The path 'status' cannot be " +
             "followed: entity 'sales-order' has no field 'status'.",
-            leavesAFilterHanging.Message);
+            leavesAConditionHanging.Message);
         Assert.Equal(2, (await semantic.GetAsync()).Model.FindByPlural("sales-orders")!.EntityAttributeFields.Count);
         Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "sales-orders"));
     });
@@ -349,8 +352,8 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         PopulationSegmentFields = [new() { Id = "state", Kind = ValueKind.Text, Expression = new FieldExpression { Path = ["person", "state"] } }],
         PopulationAttributeFields =
         [
-            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = Apply("average", new FieldExpression { Path = ["duration"] }) },
+            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") },
+            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = CallFixture.Members("average", new FieldExpression { Path = ["duration"] }) },
             .. more,
         ],
     };
@@ -366,7 +369,7 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         EntityPopulationFields =
         [
             new() { Id = "calls", Target = "calls", Relation = "person" },
-            new() { Id = "hot-calls", Target = "calls", Relation = "person", Filter = IsHot },
+            new() { Id = "hot-calls", Target = "calls", Expression = CallFixture.Where("calls", IsHot) },
         ],
     };
 
@@ -429,7 +432,7 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         // The population says more, which is there the next time the layer is read, for whichever calls are asked.
         var longest = new PopulationAttributeField
         {
-            Id = "longest", Kind = ValueKind.Number, Expression = Apply("maximum", new FieldExpression { Path = ["duration"] }),
+            Id = "longest", Kind = ValueKind.Number, Expression = CallFixture.Members("maximum", new FieldExpression { Path = ["duration"] }),
         };
         await semantic.SaveAsync(Calls(longest), new SqlContext { User = "grace", Comment = "The longest call." });
         await semantic.SaveAsync(PersonWithCalls(new EntityAttributeField
@@ -449,6 +452,79 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
     });
 
     [Fact]
+    public Task SomeOfAPopulationAreKeptAsASubsetAndWhatIsSaidWithTheMembersAtHandIsReadBackAsItWasSaid() => WithDatabaseAsync(async (_, semantic) =>
+    {
+        static Expression Said(string text) => ExpressionText.Read(text);
+
+        // The open orders are said once, and counted of the members at hand and of the orders of a customer.
+        var orders = SalesOrder with
+        {
+            EntityAttributeFields = [.. SalesOrder.EntityAttributeFields, new() { Id = "is-open", Kind = ValueKind.Boolean, Expression = IsOpen }],
+            PopulationSubsetFields = [new() { Id = "open-orders", Name = "Open Orders", Target = "sales-orders", Expression = Said("members().where(is-open)") }],
+            PopulationAttributeFields =
+            [
+                new() { Id = "order-count", Kind = ValueKind.Integer, Expression = Said("members().count()") },
+                new() { Id = "open-count", Kind = ValueKind.Integer, Expression = Said("members().open-orders.count()") },
+                new() { Id = "open-rate", Kind = ValueKind.Number, Expression = Said("divide(open-count, order-count)") },
+            ],
+            PopulationFieldOrder = ["open-orders", "open-count", "order-count", "open-rate"],
+        };
+        var customers = CustomerAlone with
+        {
+            EntityAttributeFields =
+            [
+                .. CustomerAlone.EntityAttributeFields,
+                new() { Id = "open-count", Kind = ValueKind.Integer, Expression = Said("orders.open-orders.count()") },
+                new() { Id = "overdue", Kind = ValueKind.Integer, Expression = Said("orders.where(equals(status, \"overdue\")).count()") },
+                new() { Id = "open-by-name", Kind = ValueKind.Integer, Expression = Said("open-orders.order-count") },
+            ],
+
+            // Every order of a customer by the relation field that leads back, and the open ones by an expression.
+            EntityPopulationFields =
+            [
+                new() { Id = "orders", Target = "sales-orders", Relation = "customer" },
+                new() { Id = "open-orders", Target = "sales-orders", Expression = Said("orders.open-orders") },
+            ],
+        };
+
+        await semantic.SaveAsync(CustomerAlone, ByAda);
+        await semantic.SaveAsync(orders, ByAda);
+        await semantic.SaveAsync(customers, ByAda);
+
+        // What is read back says the same, piece for piece, and holds.
+        var layer = await semantic.GetAsync();
+        layer.Check();
+        var kept = layer.Model.FindByPlural("sales-orders")!;
+        Assert.Equal(SemanticDocument.Write(orders), SemanticDocument.Write(kept));
+        Assert.Equal(SemanticDocument.Write(customers), SemanticDocument.Write(layer.Model.FindByPlural("customers")!));
+        var led = layer.Model.FindByPlural("customers")!.EntityPopulationFields;
+        Assert.Equal([("orders", "customer", null), ("open-orders", null, "orders.open-orders")],
+            led.Select(each => (each.Id, each.Relation, each.Expression is null ? null : ExpressionText.Write(each.Expression))));
+        var subset = Assert.Single(kept.PopulationSubsetFields);
+        Assert.Equal(("open-orders", "Open Orders", "sales-orders"), (subset.Id, subset.Label, subset.Target));
+        Assert.Equal("members().where(is-open)", ExpressionText.Write(subset.Expression));
+        Assert.Equal(
+            ["members().count()", "members().open-orders.count()", "divide(open-count, order-count)"],
+            kept.PopulationAttributeFields.Select(each => ExpressionText.Write(each.Expression!)));
+
+        // Saved again as it is, nothing is recorded: where a piece stood in a line of text is no part of what is kept.
+        await semantic.SaveAsync(orders, ByAda);
+        await semantic.SaveAsync(kept, ByAda);
+        Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "sales-orders"));
+
+        // A change that the model refuses says where and what to write, and leaves what was kept.
+        var bare = orders with
+        {
+            PopulationSubsetFields = [.. orders.PopulationSubsetFields, new() { Id = "open-again", Target = "sales-orders", Expression = Said("open-orders.where(is-open)") }],
+        };
+        var refusal = await Assert.ThrowsAsync<ExpressionException>(() => semantic.SaveAsync(bare, ByAda));
+        Assert.Equal(
+            (ExpressionDiagnosticCode.SubsetWithoutMembers, 0, 11, "members().open-orders", "field 'open-again' of population 'sales-orders'"),
+            (refusal.Diagnostic.Code, refusal.Diagnostic.At, refusal.Diagnostic.Length, refusal.Diagnostic.Suggestion, refusal.Diagnostic.Reference));
+        Assert.Single(await semantic.GetRevisionsAsync(SemanticObjectKind.Population, "sales-orders"));
+    });
+
+    [Fact]
     public Task NothingOfARefusedChangeIsKept() => WithDatabaseAsync(async (_, semantic) =>
     {
         await semantic.SaveAsync(Person);
@@ -462,12 +538,16 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
 
         // A field that is said to hold another kind of value than its expression gives.
         var wrongKind = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(
-            Calls(new PopulationAttributeField { Id = "shortest", Kind = ValueKind.Text, Expression = Apply("minimum", new FieldExpression { Path = ["duration"] }) })));
+            Calls(new PopulationAttributeField { Id = "shortest", Kind = ValueKind.Text, Expression = CallFixture.Members("minimum", new FieldExpression { Path = ["duration"] }) })));
 
-        // A filter that is no condition on a call.
-        var noCondition = await Assert.ThrowsAsync<ArgumentException>(() => semantic.SaveAsync(Person with
+        // What a field takes some of the calls by is no condition on a call.
+        var noCondition = await Assert.ThrowsAnyAsync<ArgumentException>(() => semantic.SaveAsync(Person with
         {
-            EntityPopulationFields = [new() { Id = "hot-calls", Target = "calls", Relation = "person", Filter = new FieldExpression { Path = ["status"] } }],
+            EntityPopulationFields =
+            [
+                new() { Id = "calls", Target = "calls", Relation = "person" },
+                new() { Id = "hot-calls", Target = "calls", Expression = CallFixture.Where("calls", new FieldExpression { Path = ["status"] }) },
+            ],
         }));
 
         // A field that leads to many names what it leads to by the plural ID: the ID of one call is no population.
@@ -488,8 +568,8 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
             "expression gives Number for all the members together.",
             wrongKind.Message);
         Assert.Equal(
-            "The filter of field 'hot-calls' of entity 'person' must be true or false for each thing the field leads to, and its " +
-            "expression gives Text for each member.",
+            "The expression of field 'hot-calls' of entity 'person' cannot be read. The operation 'where' takes a condition, which " +
+            "is true or false for one of the entities, and was given Text. (At character 13.)",
             noCondition.Message);
         Assert.Equal("Field 'calls' of entity 'person' leads to population 'call', which the model does not have.", bySingular.Message);
         Assert.Equal("Field 'person' of entity 'call' leads to entity 'people', which the model does not have.", byPlural.Message);
@@ -754,7 +834,7 @@ public abstract class SemanticControllerContractTests(SqlEngineFixture engine)
         // the calls stop saying it. Each of the two holds alone, and the two together do not.
         for (var round = 1; round <= 6; round++)
         {
-            var extra = new PopulationAttributeField { Id = $"extra-{round}", Kind = ValueKind.Integer, Expression = Apply("count") };
+            var extra = new PopulationAttributeField { Id = $"extra-{round}", Kind = ValueKind.Integer, Expression = CallFixture.Members("count") };
             var kept = (await semantic.GetAsync()).Model;
             var without = kept.FindByPlural("calls")!;
             await semantic.SaveAsync(without with { PopulationAttributeFields = [.. without.PopulationAttributeFields, extra] });

@@ -71,8 +71,9 @@ public sealed class PlannedFunction : PlannedExpression
 /// <para>
 /// It is a value of the row like any other the row has, so it can be shown, compared in a
 /// condition, ordered by, and ranked by. The members it is worked out over are the entities the
-/// field leads to, which lead back to the row and meet the filter of the field, and no
-/// others: nothing that narrows the rows of the node narrows them.
+/// field leads to, which lead back to the row and are among those the expression of the field
+/// takes, where one works the field out, and no others: nothing that narrows the rows of the
+/// node narrows them.
 /// </para>
 /// <para>
 /// A field of the row's entity that an expression works out as the way to it is the same

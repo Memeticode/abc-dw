@@ -97,20 +97,20 @@ test('populations are defined in forms and drawn in the graph the feature opens 
   await form.getByRole('button', { name: 'Add population field' }).click()
   await form.getByLabel('ID of population field 2').fill('total-amount')
   await form.getByLabel('Kind of population field 2').selectOption({ label: 'Number' })
-  await form.getByLabel('Formula of population field 2').fill('sum(amount)')
+  await form.getByLabel('Formula of population field 2').fill('members().sum(amount)')
   await form.getByText('How a formula is written').click()
   await expect(form.getByText('Whether two values are the same.')).toBeVisible()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('table', { name: 'Population fields' }).locator('tbody tr')).toHaveText([
     /status\s*none\s*Segment\s*Text\s*open, shipped\s*formula\s*status/,
-    /total-amount\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/,
+    /total-amount\s*none\s*Attribute\s*Number\s*formula\s*members\(\)\.sum\(amount\)/,
   ])
 
   // The list has the populations, each under what all of its entities are called.
   await expect(list.locator('.tree-link')).toHaveText(['Customers', 'Sales Orders'])
 
-  // The first population is changed: it now leads to the many that lead to it, those of them a filter lets in. Its
-  // IDs stay. A filter that is no expression is refused with where it stops being one.
+  // The first population is changed: it now leads to the many that lead to it, and to those of them a formula
+  // takes. Its IDs stay. A formula that is no expression is refused with where it stops being one.
   await list.getByRole('link', { name: 'Customers' }).click()
   await page.getByRole('button', { name: 'Change', exact: true }).click()
   form = page.getByRole('dialog', { name: 'Change population customers' })
@@ -120,29 +120,37 @@ test('populations are defined in forms and drawn in the graph the feature opens 
   await expect(form.getByLabel('Plural ID', { exact: true })).toHaveValue('customers')
   await expect(form.getByLabel('ID of entity field 2')).toHaveValue('tags')
   await form.getByRole('button', { name: 'Add field' }).click()
-  await form.getByLabel('ID of entity field 3').fill('open-orders')
+  await form.getByLabel('ID of entity field 3').fill('orders')
   await form.getByLabel('Type of entity field 3').selectOption({ label: 'Population' })
   // A population field leads to many of them, so the population is offered by what all of them are called.
   await form.getByLabel('Population that entity field 3 leads to many of').selectOption({ label: 'Sales Orders' })
-  // Only one relation field leads back, so it is chosen.
+  // Only one relation field leads back, so it is chosen. A field has no filter: it leads to all that lead back.
   await expect(form.getByLabel('Relation field that leads back to entity field 3')).toHaveValue('customer')
-  await form.getByLabel('Filter of entity field 3').fill('status = open')
+  await expect(form.getByLabel('Filter of entity field 3')).toHaveCount(0)
+  // The open ones among them are a field of their own, which a formula takes of the orders.
+  await form.getByRole('button', { name: 'Add field' }).click()
+  await form.getByLabel('ID of entity field 4').fill('open-orders')
+  await form.getByLabel('Type of entity field 4').selectOption({ label: 'Population' })
+  await form.getByLabel('Population that entity field 4 leads to many of').selectOption({ label: 'Sales Orders' })
+  await form.getByLabel('Relation field that leads back to entity field 4').selectOption({ label: 'A formula' })
+  await form.getByLabel('Formula of entity field 4').fill('status = open')
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText(
     "'status = open' is not an expression. The expression ends before that, and more follows. (At character 8.)",
   )
-  await form.getByLabel('Filter of entity field 3').fill('equals(status, "open")')
-  // A field is moved up and down among the others, whatever their types: it now stands between the two values.
-  await expect(form.getByRole('button', { name: 'Move entity field 3 down' })).toBeDisabled()
+  await form.getByLabel('Formula of entity field 4').fill('orders.where(equals(status, "open"))')
+  // A field is moved up and down among the others, whatever their types: the orders now stand between the two values.
+  await expect(form.getByRole('button', { name: 'Move entity field 4 down' })).toBeDisabled()
   await expect(form.getByRole('button', { name: 'Move entity field 1 up' })).toBeDisabled()
   await form.getByRole('button', { name: 'Move entity field 3 up' }).click()
-  await expect(form.getByLabel('ID of entity field 2')).toHaveValue('open-orders')
+  await expect(form.getByLabel('ID of entity field 2')).toHaveValue('orders')
   await expect(form.getByLabel('ID of entity field 3')).toHaveValue('tags')
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(fields.locator('tbody tr')).toHaveText([
     /customer-number\s*none\s*Attribute\s*Integer/,
-    /open-orders\s*none\s*Population\s*Sales Orders\s*where\s*equals\(status, "open"\)\s*linked to the dataset of Sales Orders, which is not named yet\s*each led back by its\s*customer/,
+    /orders\s*none\s*Population\s*Sales Orders\s*linked to the dataset of Sales Orders, which is not named yet\s*each led back by its\s*customer/,
     /tags\s*none\s*Attribute\s*List of text/,
+    /open-orders\s*none\s*Population\s*Sales Orders\s*formula\s*orders\.where\(equals\(status, "open"\)\)/,
   ])
 
   // What was saved is the definitions, with each expression as its tree. A population has its two IDs, and its
@@ -155,18 +163,26 @@ test('populations are defined in forms and drawn in the graph the feature opens 
     ['customer', 'customers'],
     ['sales-order', 'sales-orders'],
   ])
-  expect(layer.populations[0].entityFieldOrder).toEqual(['customer-number', 'open-orders', 'tags'])
+  expect(layer.populations[0].entityFieldOrder).toEqual(['customer-number', 'orders', 'tags', 'open-orders'])
   expect(layer.populations[1].entityFieldOrder).toBeUndefined()
   expect(layer.populations[0].keyFields).toEqual(['customer-number'])
   expect(layer.populations[0].entityAttributeFields[1]).toEqual({ id: 'tags', kind: 'text', forms: ['list'] })
   expect(layer.populations[1].entityRelationFields[0].target).toBe('customer')
   expect(layer.populations[0].entityPopulationFields[0].target).toBe('sales-orders')
-  expect(layer.populations[0].entityPopulationFields[0].filter).toEqual({
-    piece: 'function',
-    function: 'equals',
+  expect(layer.populations[0].entityPopulationFields[0]).toEqual({ id: 'orders', target: 'sales-orders', relation: 'customer' })
+  expect(layer.populations[0].entityPopulationFields[1].expression).toEqual({
+    piece: 'operation',
+    operation: 'where',
+    receiver: { piece: 'field', path: ['orders'] },
     arguments: [
-      { piece: 'field', path: ['status'] },
-      { piece: 'value', kind: 'text', text: 'open' },
+      {
+        piece: 'function',
+        function: 'equals',
+        arguments: [
+          { piece: 'field', path: ['status'] },
+          { piece: 'value', kind: 'text', text: 'open' },
+        ],
+      },
     ],
   })
   expect(layer.populations[1].populationSegmentFields[0].values).toEqual(['open', 'shipped'])
@@ -183,7 +199,7 @@ test('populations are defined in forms and drawn in the graph the feature opens 
   const box = (title: string) => drawing.locator('.er-box', { has: page.locator('.er-title', { hasText: title }) })
   await expect(drawing.locator('.er-title')).toHaveText(['Customers', 'Sales Orders'])
   await expect(drawing.locator('.er-column')).toHaveCount(0)
-  await expect(drawing.locator('.line-label')).toHaveText(['customer (open-orders)'])
+  await expect(drawing.locator('.line-label')).toHaveText(['customer (orders, open-orders)'])
   await expect(drawing.locator('.mapped-dot.mapped')).toHaveCount(0)
 
   // The fields are shown box by box, or all at once, and the browser remembers which were open: those of each
@@ -203,11 +219,11 @@ test('populations are defined in forms and drawn in the graph the feature opens 
   await expect(box('Sales Orders').locator('.er-mark')).toHaveText(['K'])
   await expect(box('Customers').locator('.er-column')).toHaveCount(0)
   await page.getByRole('button', { name: 'Show the fields', exact: true }).click()
-  await expect(box('Customers').locator('.er-column')).toHaveText(['customer-number', 'open-orders', 'tags'])
-  await expect(box('Customers').locator('.er-type')).toHaveText(['Integer', '⇉ Sales Orders', 'List of text'])
+  await expect(box('Customers').locator('.er-column')).toHaveText(['customer-number', 'orders', 'tags', 'open-orders'])
+  await expect(box('Customers').locator('.er-type')).toHaveText(['Integer', '⇉ Sales Orders', 'List of text', '⇉ Sales Orders'])
   await drawing.getByRole('button', { name: 'Hide the fields of Sales Orders' }).click()
   await page.reload()
-  await expect(box('Customers').locator('.er-column')).toHaveCount(3)
+  await expect(box('Customers').locator('.er-column')).toHaveCount(4)
   await expect(box('Sales Orders').locator('.er-column')).toHaveCount(0)
 
   // A population in the graph leads to its page.
@@ -221,9 +237,11 @@ test('populations are defined in forms and drawn in the graph the feature opens 
   await expect(removal.getByRole('alert')).toContainText('sales-order')
   await removal.getByRole('button', { name: 'Cancel' }).click()
 
-  // Taken apart in the order that leaves nothing naming what goes.
+  // Taken apart in the order that leaves nothing naming what goes: the open orders, which are taken of the orders,
+  // and then the orders.
   await page.getByRole('button', { name: 'Change', exact: true }).click()
   form = page.getByRole('dialog', { name: 'Change population customers' })
+  await form.getByRole('button', { name: 'Remove entity field 4' }).click()
   await form.getByRole('button', { name: 'Remove entity field 2' }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(fields.locator('tbody tr')).toHaveCount(2)
@@ -235,7 +253,7 @@ test('populations are defined in forms and drawn in the graph the feature opens 
   removal = page.getByRole('dialog', { name: 'Remove population field status' })
   await removal.getByLabel('Why').fill('Not needed after all.')
   await removal.getByRole('button', { name: 'Remove field' }).click()
-  await expect(said.locator('tbody tr')).toHaveText([/total-amount\s*none\s*Attribute\s*Number\s*formula\s*sum\(amount\)/])
+  await expect(said.locator('tbody tr')).toHaveText([/total-amount\s*none\s*Attribute\s*Number\s*formula\s*members\(\)\.sum\(amount\)/])
   await expect(list.locator('.tree-link')).toHaveText(['Customers', 'Sales Orders'])
 })
 

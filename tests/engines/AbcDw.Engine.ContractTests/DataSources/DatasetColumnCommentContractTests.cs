@@ -11,6 +11,8 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
 {
     private DataSourceController Sources => new(Controller);
 
+    private DatabaseSourceController Databases => new(Controller);
+
     private static readonly SqlColumnName Amount = new("amount");
     private static readonly SqlColumnName OrderId = new("order_id");
 
@@ -23,7 +25,7 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
     private async Task<(DataSource Source, SqlObjectName Orders, SourceDataset Dataset)> RegisterOrdersAsync()
     {
         var source = new DataSource { Id = Unique("erp") };
-        await Sources.CreateAsync(source);
+        await Databases.CreateAsync(source);
         var schema = Unique("landed");
         var orders = new SqlObjectName(schema, "orders");
         await Controller.ExecuteAsync(new CreateSchemaCommand(schema));
@@ -46,7 +48,7 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
                 .ToArray(),
             KeyColumns = table.KeyColumns,
         }));
-        await Sources.RegisterAsync(source.Id, "orders", orders, [OrderId, Amount]);
+        await Databases.RegisterAsync(source.Id, "orders", orders, [OrderId, Amount]);
         return (source, orders, (await Sources.GetDatasetAsync(source.Id, "orders"))!);
     }
 
@@ -57,7 +59,7 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
     {
         var (source, _, dataset) = await RegisterOrdersAsync();
 
-        var behind = (await Sources.GetRelationColumnsAsync(source, dataset.BackingRelation))!;
+        var behind = (await Databases.GetRelationColumnsAsync(source, dataset.BackingRelation))!;
 
         // Every column of the relation, the two the dataset has and the two it left out.
         Assert.Equal(["order_id", "customer", "amount", "ordered_on"], behind.Select(column => column.Name));
@@ -87,8 +89,8 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
         // A comment that says nothing, as another tool could leave, is none.
         await Engine.CommentOnColumnAsync(outlines, "outline", "   ");
 
-        var table = await Sources.GetRelationColumnsAsync(new DataSource { Id = "local" }, shapes);
-        var view = await Sources.GetRelationColumnsAsync(new DataSource { Id = "local" }, outlines);
+        var table = await Databases.GetRelationColumnsAsync(new DataSource { Id = "local" }, shapes);
+        var view = await Databases.GetRelationColumnsAsync(new DataSource { Id = "local" }, outlines);
 
         Assert.Null(table![1].Column);
         Assert.Equal([null, "The shape's edge, as the drawing office keeps it."], table.Select(column => column.Comment));
@@ -244,7 +246,7 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
 
         Assert.Equal(
             [null, null, "What the order came to, as the till rang it up.", null],
-            (await Sources.GetRelationColumnsAsync(source, orders))!.Select(column => column.Comment));
+            (await Databases.GetRelationColumnsAsync(source, orders))!.Select(column => column.Comment));
         Assert.All(
             (await Controller.QueryAsync(new GetRelationColumnsQuery(dataset.Relation)))!,
             column => Assert.Null(column.Comment));
@@ -257,11 +259,11 @@ public abstract class DatasetColumnCommentContractTests(SqlEngineFixture engine)
         await Sources.SetColumnCommentAsync(source.Id, "orders", Amount, "Before tax.");
         await Sources.SetColumnCommentAsync(source.Id, "orders", Amount, "After tax.");
 
-        await Sources.RemoveAsync(source.Id, "orders");
+        await Databases.RemoveAsync(source.Id, "orders");
 
         // A dataset registered again under the ID starts with none.
         Assert.Empty(await Sources.GetColumnCommentsAsync(source.Id, "orders"));
-        await Sources.RegisterAsync(source.Id, "orders", orders, [Amount]);
+        await Databases.RegisterAsync(source.Id, "orders", orders, [Amount]);
         Assert.Empty(await Sources.GetColumnCommentsAsync(source.Id, "orders"));
         await Sources.SetColumnCommentAsync(source.Id, "orders", Amount, "Net of discounts.");
         Assert.Equal(1, Assert.Single(await Sources.GetColumnCommentsAsync(source.Id, "orders")).Revision);

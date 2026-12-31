@@ -42,13 +42,21 @@ public sealed class PostgresFixture : SqlEngineFixture
             .CreateAsync();
         _server = new PostgreSqlBuilder(Image).WithCommand("-c", "max_connections=300").Build();
         await Container.StartAsync();
-        _controller = new PostgresSqlDbController(Container.GetConnectionString());
+        _controller = new PostgresSqlDbController(SuperuserConnectionString);
 
         // The database every class shares holds shapes. One a test makes for itself does not,
         // until the test installs PostGIS in it.
         await ExecuteAsync("CREATE EXTENSION postgis");
         await new AbcDwDatabase(_controller).SetUpAsync();
     }
+
+    /// <summary>
+    /// The settings of a connection to the server as its superuser: those the container gives,
+    /// with the time to be let in that a busy machine asks for
+    /// (<see cref="SqlEngineFixture.SecondsToConnect"/>).
+    /// </summary>
+    private string SuperuserConnectionString =>
+        new NpgsqlConnectionStringBuilder(Container.GetConnectionString()) { Timeout = SecondsToConnect }.ConnectionString;
 
     // A second server, which offers encryption as the first does not, with the certificate
     // the image comes with: one that no authority issued, and that names no server. It is
@@ -83,7 +91,9 @@ public sealed class PostgresFixture : SqlEngineFixture
     {
         for (var attempt = 1; ; attempt++)
         {
-            var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+            var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest")
+                .WithEnvironment(SqlServerMemoryLimit, SecondSqlServerMegabytes)
+                .Build();
             try
             {
                 await container.StartAsync();
@@ -166,7 +176,7 @@ public sealed class PostgresFixture : SqlEngineFixture
         var name = Unique("empty");
         await ExecuteAsync($"CREATE DATABASE \"{name}\"");
         return new PostgresSqlDbController(
-            new NpgsqlConnectionStringBuilder(Container.GetConnectionString()) { Database = name }.ConnectionString);
+            new NpgsqlConnectionStringBuilder(SuperuserConnectionString) { Database = name }.ConnectionString);
     }
 
     // Nothing listens on port 1, so the connection is refused at once.
@@ -335,7 +345,7 @@ public sealed class PostgresFixture : SqlEngineFixture
 
     private NpgsqlConnectionStringBuilder SettingsFor(string? database)
     {
-        var settings = new NpgsqlConnectionStringBuilder(Container.GetConnectionString());
+        var settings = new NpgsqlConnectionStringBuilder(SuperuserConnectionString);
         if (database is not null)
         {
             settings.Database = database;

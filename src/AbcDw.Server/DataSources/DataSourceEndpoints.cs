@@ -8,13 +8,13 @@ namespace AbcDw.Server;
 /// <remarks>
 /// <list type="table">
 /// <item><term>GET /data-sources</term><description>Lists the data sources, each with its description and the IDs of its datasets, with the relation each reads and its description.</description></item>
-/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database, one database on a connection, or, with <c>directory</c>, the files of one directory of a connection to a directory, with a description or none. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>POST /data-sources</term><description>Creates a data source, which reads this database, one database on a connection, or, with <c>directory</c> and <c>files</c>, files of one directory of a connection to a directory: those a pattern takes, read one way into one table, which is made with it. With a description or none. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}</term><description>Reads a data source and its datasets.</description></item>
 /// <item><term>PUT /data-sources/{id}/description</term><description>Gives the data source another description, or takes it away when <c>description</c> is empty, as a new revision. <c>?preview=true</c> shows what that would do. <c>comment</c> in the body says why.</description></item>
 /// <item><term>GET /data-sources/{id}/descriptions</term><description>Reads every revision of the data source's description, the latest first.</description></item>
 /// <item><term>GET /data-sources/{id}/diagram</term><description>Reads what a diagram of the source is drawn from: its datasets with their columns, the primary keys and foreign keys of the relations behind them, and the relations those refer to that no dataset reads, with their columns, all as the database has them now. When the keys cannot be read, the datasets come without them and <c>keysError</c> says why.</description></item>
 /// <item><term>GET /data-sources/{id}/state</term><description>Reaches the database of a linked source and says whether it answered, or looks into the directory of a source that is one and says whether it can be read.</description></item>
-/// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets. <c>?preview=true</c> shows what that would do.</description></item>
+/// <item><term>DELETE /data-sources/{id}</term><description>Drops a data source that has no datasets, or a data source of files with its table. <c>?preview=true</c> shows what that would do.</description></item>
 /// <item><term>GET /data-sources/{id}/relations</term><description>Lists the relations that can be registered under the data source.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/columns</term><description>Reads the columns of such a relation, with the kind each would have and the comment its database keeps with each.</description></item>
 /// <item><term>GET /data-sources/{id}/relations/{schema}/{name}/constraints</term><description>Reads the constraints of such a relation, as the database that holds it has them, in order of their names.</description></item>
@@ -98,11 +98,12 @@ internal static class DataSourceEndpoints
         bool? preview,
         HttpContext http,
         ISqlDbController sql,
+        AllowedDirectories directories,
         CancellationToken cancellationToken)
     {
         var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
-        // A source that names a directory is one, and its connection is then a connection to a directory.
+        // A source that names a directory is a source of files, and its connection is then a connection to a directory.
         var connectionId = string.IsNullOrEmpty(request.ConnectionId) ? null : request.ConnectionId;
         var isDirectory = request.Directory is not null;
         var source = new DataSource
@@ -115,13 +116,40 @@ internal static class DataSourceEndpoints
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description,
         };
 
+        if (isDirectory)
+        {
+            // A source of files is one feed, so it is made whole: with which files it reads and how.
+            var files = new FileSourceController(sql, directories);
+            var definition = (request.Files ?? throw new ArgumentException(
+                    $"Data source '{source.Id}' names a directory, so it is a data source of files, and 'files' says " +
+                    "which files of the directory it reads and how. It is missing."))
+                .ToFileSource(source.Id);
+            if (preview == true)
+            {
+                var plan = await files.PlanCreateAsync(source, definition, context, cancellationToken);
+                return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+            }
+
+            await files.CreateAsync(source, definition, context, cancellationToken);
+            return Results.Created(
+                $"{AbcDwApi.BasePath}/data-sources/{source.Id}",
+                DataSourceDto.From(source, await sources.ListDatasetsAsync(source.Id, context, cancellationToken)));
+        }
+
+        if (request.Files is not null)
+        {
+            throw new ArgumentException(
+                $"Data source '{source.Id}' is given 'files' and no directory. Files are read by a data source that " +
+                "names a connection to a directory and a directory under it.");
+        }
+
         if (preview == true)
         {
-            var plan = await sources.PlanCreateAsync(source, context, cancellationToken);
+            var plan = await new DatabaseSourceController(sql).PlanCreateAsync(source, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.CreateAsync(source, context, cancellationToken);
+        await new DatabaseSourceController(sql).CreateAsync(source, context, cancellationToken);
         return Results.Created($"{AbcDwApi.BasePath}/data-sources/{source.Id}", DataSourceDto.From(source, []));
     }
 
@@ -135,7 +163,7 @@ internal static class DataSourceEndpoints
             return NoSuchSource(id);
         }
 
-        return Results.Ok(DataSourceDiagramDto.From(await sources.GetDiagramAsync(source, context, cancellationToken)));
+        return Results.Ok(DataSourceDiagramDto.From(await new DatabaseSourceController(sql).GetDiagramAsync(source, context, cancellationToken)));
     }
 
     private static async Task<IResult> GetStateAsync(
@@ -150,8 +178,8 @@ internal static class DataSourceEndpoints
 
         // What a directory has to reach is on the host, and it is the host that looks.
         var state = source.Type is DataSourceType.Directory
-            ? await new FileDatasetController(sql, directories).GetStateAsync(id, context, cancellationToken)
-            : await sources.GetStateAsync(id, context, cancellationToken);
+            ? await new FileSourceController(sql, directories).GetStateAsync(id, context, cancellationToken)
+            : await new DatabaseSourceController(sql).GetStateAsync(id, context, cancellationToken);
         return Results.Ok(DataSourceStateDto.From(state));
     }
 
@@ -208,22 +236,29 @@ internal static class DataSourceEndpoints
     }
 
     private static async Task<IResult> DropAsync(
-        string id, bool? preview, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+        string id,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        AllowedDirectories directories,
+        CancellationToken cancellationToken)
     {
-        var sources = new DataSourceController(sql);
         var context = ApiUser.Context(http);
-        if (await sources.GetAsync(id, context, cancellationToken) is null)
+        if (await new DataSourceController(sql).GetAsync(id, context, cancellationToken) is not { } source)
         {
             return NoSuchSource(id);
         }
 
+        // A source of files goes whole, with its table. One that reads a database goes once its datasets are removed.
+        var plan = source.Type is DataSourceType.Directory
+            ? await new FileSourceController(sql, directories).PlanDropAsync(id, context, cancellationToken)
+            : await new DatabaseSourceController(sql).PlanDropAsync(id, context, cancellationToken);
         if (preview == true)
         {
-            var plan = await sources.PlanDropAsync(id, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.DropAsync(id, context, cancellationToken);
+        await sql.ExecuteAsync(plan, context, cancellationToken);
         return Results.NoContent();
     }
 
@@ -239,7 +274,7 @@ internal static class DataSourceEndpoints
             return NoSuchSource(id);
         }
 
-        var relations = await sources.GetRegistrableRelationsAsync(source, context, cancellationToken);
+        var relations = await new DatabaseSourceController(sql).GetRegistrableRelationsAsync(source, context, cancellationToken);
         return Results.Ok(relations.Select(RelationDto.From));
     }
 
@@ -253,7 +288,7 @@ internal static class DataSourceEndpoints
             return NoSuchSource(id);
         }
 
-        var columns = await sources.GetRelationColumnsAsync(
+        var columns = await new DatabaseSourceController(sql).GetRelationColumnsAsync(
             source, new SqlObjectName(schema, name), context, cancellationToken);
         return columns is null
             ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
@@ -270,7 +305,7 @@ internal static class DataSourceEndpoints
             return NoSuchSource(id);
         }
 
-        var constraints = await sources.GetRelationConstraintsAsync(
+        var constraints = await new DatabaseSourceController(sql).GetRelationConstraintsAsync(
             source, new SqlObjectName(schema, name), context, cancellationToken);
         return constraints is null
             ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
@@ -287,7 +322,7 @@ internal static class DataSourceEndpoints
             return NoSuchSource(id);
         }
 
-        var indexes = await sources.GetRelationIndexesAsync(
+        var indexes = await new DatabaseSourceController(sql).GetRelationIndexesAsync(
             source, new SqlObjectName(schema, name), context, cancellationToken);
         return indexes is null
             ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
@@ -311,7 +346,7 @@ internal static class DataSourceEndpoints
         }
 
         var (limit, offset) = RowRequests.ReadPage(http.Request);
-        var rows = await sources.GetRelationRowsAsync(
+        var rows = await new DatabaseSourceController(sql).GetRelationRowsAsync(
             source, new SqlObjectName(schema, name), limit, offset, RowRequests.ReadSorts(sort), context, cancellationToken);
         return rows is null
             ? ApiErrors.NotFound($"There is no table or view {schema}.{name}.")
@@ -338,11 +373,11 @@ internal static class DataSourceEndpoints
         var relations = (request.Relations ?? []).Select(relation => relation.ToName()).ToArray();
         if (preview == true)
         {
-            var plan = await sources.PlanRegisterManyAsync(id, relations, context, cancellationToken);
+            var plan = await new DatabaseSourceController(sql).PlanRegisterManyAsync(id, relations, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.RegisterManyAsync(id, relations, context, cancellationToken);
+        await new DatabaseSourceController(sql).RegisterManyAsync(id, relations, context, cancellationToken);
         return Results.Ok(DataSourceDto.From(source, await sources.ListDatasetsAsync(id, context, cancellationToken)));
     }
 
@@ -375,16 +410,16 @@ internal static class DataSourceEndpoints
 
         if (preview == true)
         {
-            var plan = await sources.PlanRegisterAsync(
+            var plan = await new DatabaseSourceController(sql).PlanRegisterAsync(
                 id, datasetId, backing, columns, description, readings, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.RegisterAsync(id, datasetId, backing, columns, description, readings, context, cancellationToken);
+        await new DatabaseSourceController(sql).RegisterAsync(id, datasetId, backing, columns, description, readings, context, cancellationToken);
         var registered = await sources.GetDatasetAsync(id, datasetId, context, cancellationToken);
         return Results.Created(
             $"{AbcDwApi.BasePath}/data-sources/{id}/datasets/{datasetId}",
-            await DescribeAsync(sources, registered!, context, cancellationToken));
+            await DescribeAsync(sql, sources, registered!, context, cancellationToken));
     }
 
     private static async Task<IResult> GetDatasetAsync(
@@ -397,7 +432,7 @@ internal static class DataSourceEndpoints
             return NoSuchDataset(id, datasetId);
         }
 
-        return Results.Ok(await DescribeAsync(sources, dataset, context, cancellationToken));
+        return Results.Ok(await DescribeAsync(sql, sources, dataset, context, cancellationToken));
     }
 
     /// <summary>
@@ -408,7 +443,11 @@ internal static class DataSourceEndpoints
     /// relation it reads that it does not have.
     /// </summary>
     private static async Task<DatasetDto> DescribeAsync(
-        DataSourceController sources, SourceDataset dataset, SqlContext context, CancellationToken cancellationToken)
+        ISqlDbController sql,
+        DataSourceController sources,
+        SourceDataset dataset,
+        SqlContext context,
+        CancellationToken cancellationToken)
     {
         var problems = await sources.GetProblemsAsync(dataset, context, cancellationToken);
 
@@ -423,14 +462,16 @@ internal static class DataSourceEndpoints
         // they cannot be, the problems say why, and the dataset is shown as it was registered.
         IReadOnlyList<SqlRelationColumn>? backing = null;
         string? sourceComment = null;
-        if (await sources.GetAsync(dataset.SourceId, context, cancellationToken) is { } source)
+        // The table of a source of files is AbcDw's own, with nothing behind it that says more.
+        if (await sources.GetAsync(dataset.SourceId, context, cancellationToken) is { Type: not DataSourceType.Directory } source)
         {
+            var databases = new DatabaseSourceController(sql);
             try
             {
-                backing = await sources.GetRelationColumnsAsync(source, dataset.BackingRelation, context, cancellationToken);
+                backing = await databases.GetRelationColumnsAsync(source, dataset.BackingRelation, context, cancellationToken);
                 if (backing is not null)
                 {
-                    sourceComment = await sources.GetRelationCommentAsync(
+                    sourceComment = await databases.GetRelationCommentAsync(
                         source, dataset.BackingRelation, context, cancellationToken);
                 }
             }
@@ -572,11 +613,11 @@ internal static class DataSourceEndpoints
 
         if (preview == true)
         {
-            var plan = await sources.PlanRemoveAsync(id, datasetId, context, cancellationToken);
+            var plan = await new DatabaseSourceController(sql).PlanRemoveAsync(id, datasetId, context, cancellationToken);
             return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
         }
 
-        await sources.RemoveAsync(id, datasetId, context, cancellationToken);
+        await new DatabaseSourceController(sql).RemoveAsync(id, datasetId, context, cancellationToken);
         return Results.NoContent();
     }
 

@@ -7,8 +7,8 @@ FROM (
            r1.m1 AS c2,
            r1.m0 - r1.m1 AS c3,
            COALESCE(r1.m2, 0) AS c4,
-           COALESCE(r2.m0, 0) AS c5,
-           r2.m1 AS c6,
+           COALESCE(r1.m3, 0) AS c5,
+           r1.m4 AS c6,
            CAST(ROUND(CAST(r1.m1 AS decimal(26, 10)) / NULLIF(CAST(COALESCE(r1.m2, 0) AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS c7,
            t0.[account_no] AS c8
     FROM [reference].[account] AS t0
@@ -16,7 +16,9 @@ FROM (
             SELECT r1.[account_ref],
                    SUM(r1r1.m0) AS m0,
                    SUM(r1r1.m1) AS m1,
-                   COUNT_BIG(*) AS m2
+                   COUNT_BIG(*) AS m2,
+                   COUNT_BIG(CASE WHEN r1r1.m0 - r1r1.m1 > @p0 THEN 1 END) AS m3,
+                   SUM(CASE WHEN r1r1.m0 - r1r1.m1 > @p0 THEN r1r1.m1 END) AS m4
             FROM [reference].[deal] AS r1
                 LEFT JOIN (
                     SELECT r1r1.[deal_ref],
@@ -27,21 +29,6 @@ FROM (
                 ) AS r1r1 ON r1r1.[deal_ref] = r1.[deal_no]
             GROUP BY r1.[account_ref]
         ) AS r1 ON r1.[account_ref] = t0.[account_no]
-        LEFT JOIN (
-            SELECT r2.[account_ref],
-                   COUNT_BIG(*) AS m0,
-                   SUM(r2r1.m1) AS m1
-            FROM [reference].[deal] AS r2
-                LEFT JOIN (
-                    SELECT r2r1.[deal_ref],
-                           SUM(CAST(r2r1.[units] AS decimal(23, 10)) * CAST(r2r1.[each] AS decimal(24, 10))) AS m0,
-                           SUM(CAST(r2r1.[units] AS decimal(23, 10)) * CAST(r2r1.[each] AS decimal(24, 10)) - CAST(CAST(r2r1.[units] AS decimal(23, 10)) * CAST(r2r1.[each] AS decimal(24, 10)) AS decimal(23, 10)) * CAST(r2r1.[cut] AS decimal(24, 10))) AS m1
-                    FROM [reference].[part] AS r2r1
-                    GROUP BY r2r1.[deal_ref]
-                ) AS r2r1 ON r2r1.[deal_ref] = r2.[deal_no]
-            WHERE r2r1.m0 - r2r1.m1 > @p0
-            GROUP BY r2.[account_ref]
-        ) AS r2 ON r2.[account_ref] = t0.[account_no]
 ) AS r
 WHERE r.n > @p1 AND r.n <= @p1 + @p2 + 1
 ORDER BY r.n

@@ -24,6 +24,12 @@ public sealed class SqlServerFixture : SqlEngineFixture
     /// <summary>The name the second server is reached by, which its certificate is issued for.</summary>
     public const string SourceName = "abcdw-source-sqlserver";
 
+    /// <summary>
+    /// The most memory the server under test takes, in megabytes: it holds the databases of
+    /// every class, so it is given more than a second server is.
+    /// </summary>
+    private const string ServerMegabytes = "3072";
+
     private readonly INetwork _network = new NetworkBuilder().Build();
     private MsSqlContainer? _server;
     private SqlServerSqlDbController? _controller;
@@ -46,34 +52,57 @@ public sealed class SqlServerFixture : SqlEngineFixture
             .Build()
             .CreateAsync();
         await _network.CreateAsync();
-        _server = new MsSqlBuilder(Image).WithNetwork(_network).Build();
-        await Container.StartAsync();
-        _controller = new SqlServerSqlDbController(Container.GetConnectionString());
+        _server = await StartedAsync(
+            () => new MsSqlBuilder(Image).WithNetwork(_network).WithEnvironment(SqlServerMemoryLimit, ServerMegabytes).Build());
+        _controller = new SqlServerSqlDbController(AdministratorConnectionString);
         await new AbcDwDatabase(_controller).SetUpAsync();
     }
 
     // A second server, for links to reach. It is started when a test first asks for it.
     private readonly Lazy<Task<MsSqlContainer>> _source;
 
-    // SQL Server now and then stops while it starts for the first time, more often on a
-    // machine that a whole run keeps busy, so it is given three tries.
     public SqlServerFixture() =>
-        _source = new(async () =>
+        _source = new(() => StartedAsync(() =>
+            new MsSqlBuilder(Image)
+                .WithNetwork(_network)
+                .WithNetworkAliases(SourceName)
+                .WithEnvironment(SqlServerMemoryLimit, SecondSqlServerMegabytes)
+                .Build()));
+
+    /// <summary>
+    /// Starts a server. SQL Server now and then stops while it starts for the first time, more
+    /// often on a machine that a whole run keeps busy, so each server is given three tries.
+    /// </summary>
+    /// <param name="make">Makes a container that has not started, anew for each try.</param>
+    private static async Task<MsSqlContainer> StartedAsync(Func<MsSqlContainer> make)
+    {
+        for (var attempt = 1; ; attempt++)
         {
-            for (var attempt = 1; ; attempt++)
+            var container = make();
+            try
             {
-                var container = new MsSqlBuilder(Image).WithNetwork(_network).WithNetworkAliases(SourceName).Build();
-                try
-                {
-                    await container.StartAsync();
-                    return container;
-                }
-                catch (Exception) when (attempt < 3)
-                {
-                    await container.DisposeAsync();
-                }
+                await container.StartAsync();
+                return container;
             }
-        });
+            catch (Exception) when (attempt < 3)
+            {
+                await container.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The settings of a connection to the server as its administrator: those the container
+    /// gives, with the time to be let in that a busy machine asks for
+    /// (<see cref="SqlEngineFixture.SecondsToConnect"/>). And a connection that was not let in
+    /// is not held against the next: left to itself the client refuses every connection of
+    /// the same settings for a while after one failed, without trying.
+    /// </summary>
+    private string AdministratorConnectionString => new SqlConnectionStringBuilder(Container.GetConnectionString())
+    {
+        ConnectTimeout = SecondsToConnect,
+        PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock,
+    }.ConnectionString;
 
     /// <summary>Runs T-SQL on the second server as its administrator, sa, and fails when it does.</summary>
     /// <param name="sql">The statements, with GO between batches where SQL Server needs them.</param>
@@ -121,7 +150,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
             $"GRANT ALTER ANY LINKED SERVER TO [{login}]; GRANT ALTER ANY LOGIN TO [{login}];");
         await ExecuteAsync($"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_owner ADD MEMBER [{login}];", name);
         var controller = new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(Container.GetConnectionString())
+            new SqlConnectionStringBuilder(AdministratorConnectionString)
             {
                 InitialCatalog = name, UserID = login, Password = password,
             }.ConnectionString);
@@ -151,7 +180,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
         var name = Unique("empty");
         await ExecuteAsync($"CREATE DATABASE [{name}]");
         return new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(Container.GetConnectionString()) { InitialCatalog = name }.ConnectionString);
+            new SqlConnectionStringBuilder(AdministratorConnectionString) { InitialCatalog = name }.ConnectionString);
     }
 
     // Nothing listens on port 1, so the connection is refused.
@@ -172,7 +201,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
         var password = $"Pw-{Guid.NewGuid():N}!";
         await ExecuteAsync($"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'; CREATE USER [{login}] FOR LOGIN [{login}];");
         return new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(Container.GetConnectionString()) { UserID = login, Password = password }
+            new SqlConnectionStringBuilder(AdministratorConnectionString) { UserID = login, Password = password }
                 .ConnectionString);
     }
 
@@ -227,7 +256,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
         await ExecuteAsync($"CREATE DATABASE [{name}]; CREATE LOGIN [{login}] WITH PASSWORD = '{password}';");
         await ExecuteAsync($"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_owner ADD MEMBER [{login}];", name);
         return new SqlServerSqlDbController(
-            new SqlConnectionStringBuilder(Container.GetConnectionString())
+            new SqlConnectionStringBuilder(AdministratorConnectionString)
             {
                 InitialCatalog = name, UserID = login, Password = password,
             }.ConnectionString);
@@ -241,7 +270,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
     /// </param>
     private string ConnectionString(string? database, bool isPooled = true)
     {
-        var settings = new SqlConnectionStringBuilder(Container.GetConnectionString()) { Pooling = isPooled };
+        var settings = new SqlConnectionStringBuilder(AdministratorConnectionString) { Pooling = isPooled };
         if (database is not null)
         {
             settings.InitialCatalog = database;

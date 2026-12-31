@@ -1,4 +1,6 @@
+using AbcDw.Core.Tests.Semantic.Query;
 using AbcDw.Semantic;
+using Xunit;
 
 namespace AbcDw.Core.Tests.Semantic.Binding;
 
@@ -8,6 +10,24 @@ namespace AbcDw.Core.Tests.Semantic.Binding;
 /// </summary>
 internal static class BindingFixture
 {
+    /// <summary>
+    /// Sets a plan against the one kept beside the queries, under <c>Binding/Fixtures</c>.
+    /// Where they differ, the plan as it is now is written beside the tests that ran, under
+    /// the same name, for whoever reads the difference to keep or not.
+    /// </summary>
+    /// <param name="name">The name the plan is kept under, without <c>.plan.txt</c>.</param>
+    public static void IsAsKept(string name, QueryPlan plan)
+    {
+        var kept = File.ReadAllText(Path.Combine(QueryFixtures.Folder, "..", "..", "Binding", "Fixtures", $"{name}.plan.txt")).Replace("\r\n", "\n");
+        var now = plan.ToText();
+        if (now != kept)
+        {
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, $"{name}.plan.txt"), now);
+        }
+
+        Assert.Equal(kept, now);
+    }
+
     public static CatalogRelation Relation(
         string schema, string name, CatalogRelationKind kind, string[]? key, params (string Name, SqlDataKind Kind, bool IsNullable)[] columns) => new()
     {

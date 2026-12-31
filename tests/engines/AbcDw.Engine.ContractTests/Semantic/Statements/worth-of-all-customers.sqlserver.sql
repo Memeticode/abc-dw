@@ -2,16 +2,12 @@
 SELECT r.n, r.c0, r.c1, r.c2, r.c3, r.c4
 FROM (
     SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n,
-           p0.m0 AS c0,
-           p0.m1 AS c1,
-           p0.m2 AS c2,
-           p0.m3 AS c3,
-           p0.m4 AS c4
+           g.m0 AS c0,
+           g.m1 AS c1,
+           g.m2 AS c2,
+           g.m3 AS c3,
+           g.m4 AS c4
     FROM (
-        SELECT COUNT_BIG(*) AS g0
-        FROM [reference].[account] AS t0
-    ) AS g
-    CROSS JOIN (
         SELECT COUNT_BIG(*) AS m0,
                SUM(r1.m0) AS m1,
                CAST(ROUND(CAST(SUM(r1.m0) AS decimal(26, 10)) / NULLIF(CAST(COUNT_BIG(r1.m0) AS decimal(38, 10)), 0), 10) AS decimal(38, 10)) AS m2,
@@ -32,7 +28,7 @@ FROM (
                     ) AS r1r1 ON r1r1.[sale_ref] = r1.[sale_key]
                 GROUP BY r1.[account_ref]
             ) AS r1 ON r1.[account_ref] = t0.[account_no]
-    ) AS p0
+    ) AS g
 ) AS r
 WHERE r.n > @p0 AND r.n <= @p0 + @p1 + 1
 ORDER BY r.n

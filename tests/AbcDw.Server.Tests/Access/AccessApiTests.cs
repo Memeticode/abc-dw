@@ -61,6 +61,15 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
     private static bool IsSavingAReport((string Method, string Path) endpoint) =>
         endpoint.Method == "PUT" && endpoint.Path.StartsWith("/api/reports/", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Whether an endpoint looks into a directory of a connection: what it holds, or what a file of it says,
+    /// before any data source reads it. That is for those who make data sources, and so not for a consumer.
+    /// </summary>
+    private static bool IsLookingIntoADirectory((string Method, string Path) endpoint) =>
+        endpoint.Path.StartsWith("/api/directory-connections/", StringComparison.Ordinal)
+        && (endpoint.Path.EndsWith("/contents", StringComparison.Ordinal)
+            || endpoint.Path.EndsWith("/preview", StringComparison.Ordinal));
+
     private static bool StartsWithAny(string path, string[] parts) =>
         parts.Any(part => path.StartsWith(part, StringComparison.Ordinal));
 
@@ -102,7 +111,8 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
             var answer = await SendAsync(consumer, endpoint);
             var body = await answer.Content.ReadAsStringAsync();
             var refused = (endpoint.Method != "GET" && !StartsWithAny(endpoint.Path, ForEveryoneToChange) && !IsSavingAReport(endpoint))
-                || StartsWithAny(endpoint.Path, ForEngineersToRead);
+                || StartsWithAny(endpoint.Path, ForEngineersToRead)
+                || IsLookingIntoADirectory(endpoint);
             if (refused)
             {
                 Assert.True(

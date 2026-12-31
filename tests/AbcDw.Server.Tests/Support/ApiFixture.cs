@@ -73,8 +73,15 @@ public sealed class ApiFixture : IAsyncLifetime
     /// <summary>The controller the API uses, for setup that the API has no endpoint for.</summary>
     public ISqlDbController Sql => Api.Sql;
 
-    /// <summary>The settings the shared API connects with.</summary>
-    public string ConnectionString => Container.GetConnectionString();
+    /// <summary>
+    /// The settings the shared API connects with: those the container gives, with a minute for
+    /// a connection to be let in. A whole run keeps the machine busy, and on a busy machine a
+    /// connection is now and then accepted and then not answered for longer than the fifteen
+    /// seconds a client waits when nobody says, which failed the test that asked for it. Every
+    /// database a test makes for itself is connected to with settings made from these.
+    /// </summary>
+    public string ConnectionString =>
+        new NpgsqlConnectionStringBuilder(Container.GetConnectionString()) { Timeout = 60 }.ConnectionString;
 
     public async ValueTask InitializeAsync()
     {
@@ -263,12 +270,17 @@ public sealed class ApiFixture : IAsyncLifetime
 
     // A SQL Server, for connections of that kind. It is started when a test first asks for it.
     // SQL Server now and then stops while it starts for the first time, more often on a
-    // machine that a whole run keeps busy, so it is given three tries.
+    // machine that a whole run keeps busy, so it is given three tries. And it is told how much
+    // memory to take at most, in megabytes: left to itself it takes up to four fifths of what
+    // it finds, and more the longer it works, which a machine that runs it beside everything
+    // else does not have.
     private readonly Lazy<Task<MsSqlContainer>> _sqlServer = new(async () =>
     {
         for (var attempt = 1; ; attempt++)
         {
-            var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+            var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest")
+                .WithEnvironment("MSSQL_MEMORY_LIMIT_MB", "2048")
+                .Build();
             try
             {
                 await container.StartAsync();

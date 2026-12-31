@@ -17,6 +17,14 @@ internal static class CallFixture
     public static FunctionExpression Apply(string function, params Expression[] arguments) =>
         new() { Function = function, Arguments = arguments };
 
+    /// <summary>What an operation makes of the members at hand, where a population says something of all of them: <c>members().count()</c>, <c>members().sum(amount)</c>.</summary>
+    public static OperationExpression Members(string operation, params Expression[] arguments) =>
+        new() { Operation = operation, Receiver = new MembersExpression(), Arguments = arguments };
+
+    /// <summary>Those of the entities a field leads to that a condition holds for: <c>orders.where(is-open)</c>.</summary>
+    public static OperationExpression Where(string many, Expression condition) =>
+        new() { Operation = "where", Receiver = Field(many), Arguments = [condition] };
+
     /// <summary>The people who are called.</summary>
     public static readonly Population People = new()
     {
@@ -62,15 +70,15 @@ internal static class CallFixture
         ],
         PopulationAttributeFields =
         [
-            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = Apply("count") },
-            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = Apply("average", Field("duration")) },
+            new() { Id = "total-calls", Kind = ValueKind.Integer, Expression = Members("count") },
+            new() { Id = "average-duration", Kind = ValueKind.Number, Expression = Members("average", Field("duration")) },
         ],
     };
 
     /// <summary>
     /// What says that a call is a hot lead: its status is hot. The hot leads are no population
-    /// of their own. They are asked for with this, as the filter of a node, of a measure, or
-    /// of a field that leads to them.
+    /// of their own. They are asked for with this, as the filter of a node or of a measure, or
+    /// as the condition by which a field takes them of what another field leads to.
     /// </summary>
     public static FunctionExpression IsHot => Apply("equals", Field("status"), Value(ValueKind.Text, "hot"));
 

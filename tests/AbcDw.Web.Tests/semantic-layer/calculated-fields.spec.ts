@@ -80,8 +80,8 @@ async function define(request: APIRequestContext, database: string) {
       entityRelationFields: [{ id: 'customer', target: 'customer' }],
       keyFields: ['id'],
       populationAttributeFields: [
-        { id: 'order-count', kind: 'integer', expression: 'count()' },
-        { id: 'total-amount', kind: 'number', expression: 'sum(amount)' },
+        { id: 'order-count', kind: 'integer', expression: 'members().count()' },
+        { id: 'total-amount', kind: 'number', expression: 'members().sum(amount)' },
       ],
     },
     mapping: mapped('orders', 'sale', [
@@ -106,13 +106,13 @@ async function define(request: APIRequestContext, database: string) {
       ],
       entityPopulationFields: [
         { id: 'orders', target: 'orders', relation: 'customer' },
-        { id: 'open-orders', target: 'orders', relation: 'customer', filter: 'equals(status, "open")' },
+        { id: 'open-orders', target: 'orders', expression: 'orders.where(equals(status, "open"))' },
       ],
       keyFields: ['id'],
       populationSegmentFields: [{ id: 'spend-band', kind: 'integer', expression: 'quartile(spend)' }],
       populationAttributeFields: [
-        { id: 'customer-count', kind: 'integer', expression: 'count()' },
-        { id: 'total-spend', kind: 'number', expression: 'sum(spend)' },
+        { id: 'customer-count', kind: 'integer', expression: 'members().count()' },
+        { id: 'total-spend', kind: 'number', expression: 'members().sum(spend)' },
       ],
     },
   })
@@ -247,7 +247,7 @@ test('what a customer has of its orders is a field of the customer: shown, order
   await page.goto('/semantic-layer/populations/customers?tab=definition')
   const fields = page.getByRole('table', { name: 'Entity fields' }).locator('tbody tr')
   await expect(fields.nth(5)).toHaveText(/^\s*orders\s*none\s*Population\s*Orders\s*linked to/)
-  await expect(fields.nth(6)).toHaveText(/^\s*open-orders\s*none\s*Population\s*Orders\s*where\s*equals\(status, "open"\)\s*linked to/)
+  await expect(fields.nth(6)).toHaveText(/^\s*open-orders\s*none\s*Population\s*Orders\s*formula\s*orders\.where\(equals\(status, "open"\)\)/)
 
   // With the orders read from nowhere, what a customer has of them is not read, and is not shown as none: the
   // customers are listed with the fields their own dataset holds, and each field that is left out says why, the

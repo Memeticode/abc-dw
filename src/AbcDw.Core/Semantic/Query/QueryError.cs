@@ -92,6 +92,9 @@ public static class QueryErrorCode
     /// <summary>The population has no such attribute.</summary>
     public const string UnknownAttribute = "UnknownAttribute";
 
+    /// <summary>The population has no such subset.</summary>
+    public const string UnknownSubset = "UnknownSubset";
+
     /// <summary>A filter or a condition cannot be read against the model.</summary>
     public const string InvalidFilter = "InvalidFilter";
 
