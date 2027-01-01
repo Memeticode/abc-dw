@@ -51,6 +51,7 @@ public sealed class SqlServerFixture : SqlEngineFixture
             .WithCleanUp(false)
             .Build()
             .CreateAsync();
+        await DockerMemory.MakeRoomForConnectionsAsync(Image);
         await _network.CreateAsync();
         _server = await StartedAsync(
             () => new MsSqlBuilder(Image).WithNetwork(_network).WithEnvironment(SqlServerMemoryLimit, ServerMegabytes).Build());

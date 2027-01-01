@@ -1,4 +1,5 @@
-import { mkdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   administrator,
@@ -49,6 +50,7 @@ export default async function globalSetup() {
   // The PostgreSQL the development database runs on, which has what reading a SQL Server needs.
   // It is built the first time, which takes the network once, and is kept by Docker from then on.
   docker('build', '-q', '-t', postgresImage, path.join(repoRoot, '.dev', 'postgres'))
+  makeRoomForConnections(postgresImage)
 
   const password = 'e2e_only'
   const container = `abcdw-e2e-${process.pid}`
@@ -84,6 +86,32 @@ export default async function globalSetup() {
   } finally {
     // Its connections go with it, and a database can only be copied while nobody is connected to it.
     await host.stop()
+  }
+}
+
+/**
+ * On Windows, has the memory of the machine Docker runs in looked at, and its caches freed when
+ * too little of what is free is in pieces a new connection into a container can use. What is
+ * looked at and done, and why, is in tests/free-docker-memory.sh, which the .NET tests run as
+ * well: it is run as root in a container of the image, with the kernel's settings open to it,
+ * and says what it found and did in one line. Whatever goes wrong with it, the run goes on.
+ */
+function makeRoomForConnections(image: string) {
+  if (process.platform !== 'win32') return
+
+  try {
+    // The shell takes the script as it is written for it, whatever line ends Git gave the file here.
+    const script = readFileSync(path.join(repoRoot, 'tests', 'free-docker-memory.sh'), 'utf8').replace(/\r\n/g, '\n')
+    const said = execFileSync(
+      'docker',
+      ['run', '--rm', '--pull', 'never', '--user', '0', '--security-opt', 'systempaths=unconfined', '--entrypoint', 'sh', image, '-c', script],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 3 * 60 * 1000 },
+    )
+    console.log(said.trim())
+  } catch (error) {
+    // The first line of what Docker said of it, or where it said nothing, that it did not end in time or did not start.
+    const refused = (error as { stderr?: string }).stderr?.trim() || (error as Error).message
+    console.log(`The memory of Docker's machine was left as it is: ${refused.split(/\r?\n/)[0]}`)
   }
 }
 

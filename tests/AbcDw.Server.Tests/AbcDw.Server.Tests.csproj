@@ -30,6 +30,8 @@
     <!-- The customers, orders, lines, and products of the cases a selection is routed along a path in, and the report of version 3 over them. -->
     <Compile Include="..\AbcDw.Core.Tests\Semantic\PathFilterFixture.cs" Link="Semantic\PathFilterFixture.cs" />
     <Compile Include="..\AbcDw.Core.Tests\Reporting\SalesReport.cs" Link="Reports\SalesReport.cs" />
+    <!-- What the engines' tests do about the memory of Docker's machine before they start their servers, which these tests do too. -->
+    <Compile Include="..\engines\AbcDw.Engine.ContractTests\Support\DockerMemory.cs" Link="Support\DockerMemory.cs" />
   </ItemGroup>
 
   <ItemGroup>

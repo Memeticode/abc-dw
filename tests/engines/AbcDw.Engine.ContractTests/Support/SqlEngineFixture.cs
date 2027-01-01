@@ -17,16 +17,15 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     /// answered for longer than the fifteen seconds a client waits when nobody says. The test
     /// that asked for it then failed, and where the connection was to make the database of a
     /// class, every test of the class with it. With a minute, such a test waits and goes on.
-    /// A minute proved too short where Docker runs in a machine of its own that gives its
-    /// memory back every few minutes: for a minute or two after that a new connection is not
-    /// answered. Measured on whole runs of the PostgreSQL suite: 73 tests failed that way with
-    /// one minute, and 6 and 12 with three, not counting the tests of a class whose database
-    /// one of them was to make. Each of those was a connection closed from the other end a
-    /// minute and a half after it was asked for, before the server was reached, so waiting
-    /// longer than that gains nothing, and no setting of a test or of the server reaches it.
-    /// The cure is on the machine: where Docker runs under WSL, <c>autoMemoryReclaim=disabled</c>
-    /// under <c>[experimental]</c> in <c>.wslconfig</c> ended it, and the same suite then ran
-    /// without one such failure in a third of the time.
+    /// A minute proved too short on Windows, where Docker runs in a machine of its own.
+    /// Measured on whole runs of the PostgreSQL suite: 73 tests failed that way with one
+    /// minute, and 6 and 12 with three, not counting the tests of a class whose database one
+    /// of them was to make. Each of those was a connection closed from the other end a minute
+    /// and a half after it was asked for, before the server was reached, so waiting longer
+    /// than that gains nothing, and no setting of a test or of the server reaches it. What
+    /// closes them is that machine's kernel, which cannot make what carries a new connection
+    /// when its memory is full and in small pieces: <see cref="DockerMemory"/> says how that
+    /// shows, and has the machine's caches freed before a run where that is called for.
     /// </summary>
     protected const int SecondsToConnect = 180;
 

@@ -1,3 +1,4 @@
+using AbcDw.Engine.ContractTests;
 using AbcDw.Engine.Postgres;
 using AbcDw.Server.Tests;
 using DotNet.Testcontainers.Builders;
@@ -77,9 +78,9 @@ public sealed class ApiFixture : IAsyncLifetime
     /// How long a connection of the tests waits to be let in, in seconds. A whole run keeps the
     /// machine busy, and on a busy machine a connection is now and then accepted and then not
     /// answered for longer than the fifteen seconds a client waits when nobody says, which
-    /// failed the test that asked for it. Where Docker runs in a machine of its own that gives
-    /// its memory back every few minutes, that lasts a minute or two, and a minute proved too
-    /// short: the engines' fixture says what was measured.
+    /// failed the test that asked for it. On Windows, where Docker runs in a machine of its
+    /// own, a minute proved too short: the engines' fixture says what was measured, and
+    /// <see cref="DockerMemory"/> what closes such a connection and what a run does about it.
     /// </summary>
     private const int SecondsToConnect = 180;
 
@@ -101,6 +102,7 @@ public sealed class ApiFixture : IAsyncLifetime
             .WithCleanUp(false)
             .Build()
             .CreateAsync();
+        await DockerMemory.MakeRoomForConnectionsAsync(image);
         _server = new PostgreSqlBuilder(image).WithPassword(Password).WithCommand("-c", "max_connections=300").Build();
         await Container.StartAsync();
         _api = await StartApiAsync(ConnectionString);

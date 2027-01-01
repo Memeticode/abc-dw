@@ -40,6 +40,7 @@ public sealed class PostgresFixture : SqlEngineFixture
             .WithCleanUp(false)
             .Build()
             .CreateAsync();
+        await DockerMemory.MakeRoomForConnectionsAsync(Image);
         _server = new PostgreSqlBuilder(Image).WithCommand("-c", "max_connections=300").Build();
         await Container.StartAsync();
         _controller = new PostgresSqlDbController(SuperuserConnectionString);
