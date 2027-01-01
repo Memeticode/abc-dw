@@ -55,6 +55,14 @@ public sealed partial class SqlServerSqlDbController
     // SQL Server numbers rows only in an order, and takes one that says nothing.
     protected override string NoOrderSql => "(ORDER BY (SELECT NULL))";
 
+    protected override string PageCutSql(string offset, string limit) => $"OFFSET @{offset} ROWS FETCH NEXT @{limit} + 1 ROWS ONLY";
+
+    // SQL Server puts a named set of rows into every place that names it, so a page that each set of groups named
+    // would be cut once for each: measured on a million rows, a page far down took three times as long as numbering
+    // every row does. Worked out for the row it is joined to, each set of groups names the page once, and SQL Server
+    // joins it instead where that is cheaper.
+    protected override bool ReadsGroupsPerRow => true;
+
     // A page is cut from numbered rows, which SQL Server takes as a wish for few rows, and plans for: a loop that
     // looks up what is joined row by row. Where the read also counts all its rows, every row is read, and such a
     // plan looks up every one of them. Measured over 100,000 rows that each lead to ten: four seconds, against a

@@ -274,10 +274,13 @@ internal static class SemanticEndpoints
         }
 
         // The query says what kind of value each part of a row's identity is, which is how the rows sent back are read.
+        // The definitions are read once, for that and for the page.
         var context = ApiUser.Context(http);
         var semantic = new SemanticController(sql);
-        var description = query.Describe((await semantic.GetAsync(context, cancellationToken)).Model, context: null);
+        var layer = await semantic.GetAsync(context, cancellationToken);
+        var description = query.Describe(layer.Model, context: null);
         var page = await semantic.ExecuteAsync(
+            layer,
             query,
             context: null,
             new QueryPageRequest

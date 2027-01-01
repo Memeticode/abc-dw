@@ -7,16 +7,17 @@ namespace AbcDw.Semantic;
 /// <remarks>
 /// It is the <see cref="QueryMembers"/> of the description with each ID put back to what it
 /// names: what the expression of the field the members are led to by takes of them, the
-/// condition of a restriction or a filter of the context, the filter of a node, and the
-/// values of the rows above as parameters. Nothing of the description is left out, whatever
-/// a measure is over: a total has no rows above it, and every condition.
+/// condition of a restriction or a filter of the context, what a path filter of the context
+/// asks of them, the filter of a node, and the values of the rows above as parameters.
+/// Nothing of the description is left out, whatever a measure is over: a total has no rows
+/// above it, and every condition.
 /// </remarks>
 public sealed class PlannedMembership
 {
     /// <summary>The row of another entity the members start from, when they are what that row leads to. Null when they start from every row of the source.</summary>
     public PlannedStart? Start { get; init; }
 
-    /// <summary>The conditions, each with where it comes from: those the field the members are led to by takes them by, then the context, then the filters of nodes, then that of a measure, and last those the expression that is worked out takes some of the members by.</summary>
+    /// <summary>The conditions, each with where it comes from: those the field the members are led to by takes them by, then the restrictions and filters of the context, then what its path filters ask, then the filters of nodes, then that of a measure, and last those the expression that is worked out takes some of the members by.</summary>
     public required IReadOnlyList<PlannedPredicate> Predicates { get; init; }
 
     /// <summary>The rows above that the members are within, the outermost first, each with the values that are asked for as parameters.</summary>
@@ -31,6 +32,19 @@ public enum PredicateOrigin
 
     /// <summary>A filter of the context, which the person asking has set.</summary>
     Filter,
+
+    /// <summary>
+    /// The condition of a path filter of the context whose path ends at the members: what
+    /// the person asking has chosen of them, by the fields the filter names.
+    /// </summary>
+    PathFilter,
+
+    /// <summary>
+    /// That a member leads to at least one member of a collection a path filter of the
+    /// context narrows, after everything that narrows the collection: an order has a line
+    /// left, and a customer, where a path filter asks for a match, an order.
+    /// </summary>
+    PathMatch,
 
     /// <summary>The filter of a node of the query.</summary>
     NodeFilter,
@@ -49,9 +63,28 @@ public enum PredicateOrigin
 
 /// <summary>One condition the members meet.</summary>
 /// <param name="Origin">Where it comes from.</param>
-/// <param name="Reference">What states it: the ID of the restriction or filter of the context or of the node, the filter of a measure, or the condition an expression takes members by, as it is written.</param>
-/// <param name="Condition">The condition, with its fields found in the data.</param>
-public sealed record PlannedPredicate(PredicateOrigin Origin, string Reference, PlannedExpression Condition);
+/// <param name="Reference">
+/// What tells it from another condition of the same origin: the ID of the restriction, the
+/// filter, or the path filter of the context or of the node, for a match the ID of the field
+/// that leads to the collection, and for the filter of a measure and for a condition an
+/// expression takes members by, the condition as it is written. Written so, it holds the
+/// values the condition states. It is for telling conditions apart, and is not shown: what a
+/// plan says of itself as text names <paramref name="Condition"/>, which holds a parameter
+/// in place of each value.
+/// </param>
+/// <param name="Condition">The condition, with its fields found in the data and each value it states as a parameter.</param>
+public sealed record PlannedPredicate(PredicateOrigin Origin, string Reference, PlannedExpression Condition)
+{
+    /// <summary>
+    /// For a condition an expression takes members by: the definition whose expression states
+    /// it, in the words a message names it by, where that is another definition than the one
+    /// that is being worked out. A subset of the population, as <c>field 'open-orders' of
+    /// population 'orders'</c>, or a field that leads to many by an expression, as
+    /// <c>field 'large-orders' of entity 'customer'</c>. Null where the expression that is
+    /// worked out states the condition itself, and for every other origin.
+    /// </summary>
+    public string? DeclaredBy { get; init; }
+}
 
 /// <summary>A row above that members are within: for each part of its identity, the members have the value the parameter holds.</summary>
 /// <param name="Node">The ID of the node whose row it is.</param>

@@ -58,7 +58,15 @@ internal static class TransformationAgentTools
     private const string SqlNote =
         "The SQL is one SELECT statement, in the SQL of the deployment's database. It names " +
         "what it reads with the schema, as transformation_readable gives each: a dataset, a reference, or the table of " +
-        "another transformation.";
+        "another transformation. " + VariablesNote;
+
+    /// <summary>What SQL is told of environment variables, wherever a tool takes SQL.</summary>
+    internal const string VariablesNote =
+        "Where a value differs from one deployment to the next, such as how many days are kept, the SQL names an " +
+        "environment variable with a tag, {env:retention_days}, in place of the value: environment_variable_list " +
+        "gives the variables there are. The tag stands bare, without quotes, and the database is given the variable's " +
+        "value there as a value of its kind. Use one that exists where it fits, and write no value of a variable into " +
+        "SQL. Only an administrator makes a variable, under Environment on the Administration page.";
 
     private static readonly string IncrementalNote =
         "A transformation can have incremental SQL, so that a refresh need not read everything again. Its SQL then " +
@@ -598,6 +606,20 @@ internal static class TransformationAgentTools
             Takes([])) with
         {
             Details = TagsNote + " Which transformations a tag marks is told by 'tags' in the answer of transformation_list.",
+        },
+
+        Reads(
+            "environment_variable_list",
+            "/administration/environment/variables",
+            "Lists the deployment's environment variables, in order of their names: each with its kind (Text, Integer, Decimal, Date, or Boolean), its value, what it is for, and what names it: transformations and validations in their SQL, and data sources of files in a directory.",
+            Takes([])) with
+        {
+            Details =
+                "A variable is a named value that differs from one deployment to the next. SQL names one with the tag " +
+                "{env:name}, and its view then holds the value the variable has. When an administrator gives a variable " +
+                "another value, the views of what names it are made again, and a table that was loaded before keeps its " +
+                "rows until it is refreshed: 'earlierValues' in the answer of transformation_get says which tables " +
+                "those are. A variable is no secret.",
         },
 
         Changes(

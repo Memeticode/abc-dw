@@ -552,7 +552,12 @@ public sealed record TableClearedDto(string ByTransformationId, DateTimeOffset A
 /// incrementally. <c>IncrementalSql</c> is its incremental query, which is <c>Sql</c> with each
 /// tag replaced by its piece, or null when it has none. <c>FullSql</c> is its full query,
 /// which is <c>Sql</c> with every tag left out. <c>Tags</c> are the tags it is marked with, in
-/// order of their names, which are no tags of incremental SQL.
+/// order of their names, which are no tags of incremental SQL. The tags that name an
+/// environment variable, <c>{env:name}</c>, stand in <c>Sql</c>, <c>FullSql</c>, and
+/// <c>IncrementalSql</c> as they were written: what the database is given has the variable's
+/// value there. <c>EarlierValues</c> says which of those variables were given another value
+/// since its table was last loaded whole, each with the value the rows were loaded with:
+/// empty when the table holds what the present values produce.
 /// </summary>
 public sealed record TransformationDto(
     string Id,
@@ -576,7 +581,19 @@ public sealed record TransformationDto(
     IReadOnlyList<IncrementalFragmentDto> Incremental,
     string? IncrementalSql,
     string FullSql,
-    IReadOnlyList<TransformationMarkDto> Tags);
+    IReadOnlyList<TransformationMarkDto> Tags,
+    IReadOnlyList<EarlierValueDto> EarlierValues);
+
+/// <summary>An earlier value of an environment variable that the table of a transformation still holds rows of.</summary>
+/// <param name="Variable">The name of the variable.</param>
+/// <param name="Kind">The kind of value it held: <c>Text</c>, <c>Integer</c>, <c>Decimal</c>, <c>Date</c>, or <c>Boolean</c>.</param>
+/// <param name="Value">The value it had when the table was last loaded whole, as it is written.</param>
+/// <param name="ChangedAt">When it was given another value.</param>
+public sealed record EarlierValueDto(string Variable, EnvironmentVariableKind Kind, string Value, DateTimeOffset ChangedAt)
+{
+    public static EarlierValueDto From(DataTransformationEarlierValue earlier) =>
+        new(earlier.Variable, earlier.Kind, earlier.Value, earlier.ChangedAt);
+}
 
 /// <summary>What the table of a transformation holds: the outcome of the last refresh of it that succeeded.</summary>
 public sealed record PublicationDto(int Revision, Guid ExecutionId, DateTimeOffset PublishedAt, long RowCount)

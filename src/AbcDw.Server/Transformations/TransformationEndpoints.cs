@@ -513,7 +513,8 @@ internal static class TransformationEndpoints
         }
 
         var graph = await transformations.GetGraphAsync(context, cancellationToken);
-        var state = await new DataRefreshController(sql).GetStateAsync(id, context, cancellationToken);
+        var refreshes = new DataRefreshController(sql);
+        var state = await refreshes.GetStateAsync(id, context, cancellationToken);
         return new TransformationDto(
             transformation.Id,
             transformation.Name,
@@ -540,7 +541,8 @@ internal static class TransformationEndpoints
             transformation.IncrementalSql?.Trim(),
             transformation.FullSql,
             TransformationMarkDto.Of(
-                await new DataTransformationTagController(sql).ListAsync(context, cancellationToken), transformation.TagIds ?? []));
+                await new DataTransformationTagController(sql).ListAsync(context, cancellationToken), transformation.TagIds ?? []),
+            (await refreshes.GetEarlierValuesAsync(id, context, cancellationToken)).Select(EarlierValueDto.From).ToArray());
     }
 
     private static IResult NoSuchTransformation(string id) => ApiErrors.NotFound($"There is no transformation '{id}'.");

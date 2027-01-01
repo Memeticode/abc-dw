@@ -33,7 +33,7 @@ public abstract partial class SqlDbController
         SqlObjectName relation, CancellationToken cancellationToken);
 
     private async Task<IReadOnlyList<SqlRelationColumn>?> GetRelationColumnsAsync(
-        SqlObjectName relation, CancellationToken cancellationToken)
+        SqlObjectName relation, bool withComments, CancellationToken cancellationToken)
     {
         var columns = await GetReadableColumnsAsync(relation, cancellationToken);
         if (columns.Count == 0)
@@ -41,7 +41,8 @@ public abstract partial class SqlDbController
             return null;
         }
 
-        var comments = await ReadColumnCommentsAsync(relation, cancellationToken);
+        // The comments are asked of the database apart from the columns, so they are left unasked where nobody reads them.
+        var comments = withComments ? await ReadColumnCommentsAsync(relation, cancellationToken) : new Dictionary<string, string>();
         return columns
             .Select(column => ToRelationColumn(relation, column, comments.GetValueOrDefault(column.Name)))
             .ToArray();
@@ -94,6 +95,7 @@ public abstract partial class SqlDbController
             {
                 IsFixedWidth = IsFixedWidthText(column.TypeName),
                 ComparesExactly = column.ComparesExactly,
+                Collation = column.Collation,
             };
         }
         catch (NotSupportedException)
@@ -155,11 +157,25 @@ public abstract partial class SqlDbController
             .ToArray();
 
     private async Task<IReadOnlyList<SqlRelationConstraint>?> GetRelationConstraintsAsync(
-        SqlObjectName relation, CancellationToken cancellationToken)
+        SqlObjectName relation, bool keysOnly, CancellationToken cancellationToken)
     {
         CheckCanBeNamed(relation);
-        return InOrder(await ReadRelationConstraintsAsync(relation, cancellationToken));
+        return InOrder(keysOnly
+            ? await ReadRelationKeyConstraintsAsync(relation, cancellationToken)
+            : await ReadRelationConstraintsAsync(relation, cancellationToken));
     }
+
+    /// <summary>
+    /// The primary key and the unique constraints of a relation as the system catalog has
+    /// them, in any order. Null when there is no such relation, and empty when it has none.
+    /// By default they are picked from all its constraints, which suits an engine that reads
+    /// every kind in one go. An engine that asks for each kind apart reads these alone.
+    /// </summary>
+    protected virtual async Task<List<SqlRelationConstraint>?> ReadRelationKeyConstraintsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken) =>
+        (await ReadRelationConstraintsAsync(relation, cancellationToken))
+            ?.Where(constraint => constraint.Kind is SqlRelationConstraintKind.PrimaryKey or SqlRelationConstraintKind.Unique)
+            .ToList();
 
     private async Task<IReadOnlyList<SqlRelationIndex>?> GetRelationIndexesAsync(
         SqlObjectName relation, CancellationToken cancellationToken)

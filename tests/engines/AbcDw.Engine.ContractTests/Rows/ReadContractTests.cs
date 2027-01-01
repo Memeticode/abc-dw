@@ -1206,6 +1206,63 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
     }
 
     [Fact]
+    public async Task ARowThatIsRequiredToFindSomethingOfWhatIsJoinedIsLeftOutWhereItFindsNothing()
+    {
+        // Owners and the things that name them: two of the first, one of the second, none of the third, and one of nobody.
+        var owners = await MakeAsync("owners", "id int NOT NULL PRIMARY KEY");
+        var things = await MakeAsync("things", "id int NOT NULL PRIMARY KEY, owner_id int, worth decimal(9, 2)");
+        await InsertAsync(owners, ["id"], [1], [2], [3]);
+        await InsertAsync(things, ["id", "owner_id", "worth"], [1, 1, 10.00m], [2, 1, 20.00m], [3, 2, 5.00m], [4, null, 7.00m]);
+        var id = Column("t0", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var ownerId = Column("r1", "owner_id", SqlDataKind.Int32);
+        var worth = Column("r1", "worth", SqlDataKind.Decimal);
+        var count = Count();
+        var counted = new SqlReadGroupedValue("r1", count);
+        SqlReadJoin Things(bool isRequired, SqlReadExpression? where, params SqlReadAggregate[] aggregates) => new(
+            new SqlReadSource(things, "r1") { Grouped = new(new(new(things, "r1"), [], where), [ownerId], aggregates) },
+            Compare(SqlReadComparisonOperator.Equal, ownerId, id))
+        {
+            IsRequired = isRequired,
+        };
+        SqlRead Of(SqlReadJoin join, params SqlReadExpression[] outputs) =>
+            new() { From = new(owners, "t0"), Joins = [join], Outputs = [id, .. outputs], OrderBy = [new(0)] };
+        Task<SqlReadStatementText> StatementAsync(SqlRead read) =>
+            Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery { Read = read, Limit = 10, RunAs = AbcDwRoles.ConsumerReads }));
+
+        // A join keeps every row: an owner that finds nothing has a count of none.
+        var kept = await ReadAsync(Of(Things(false, null, count), counted));
+        Assert.Equal<object?[]>([[1, 2L], [2, 1L], [3, 0L]], kept.Rows.Select(row => row.ToArray()));
+
+        // Required to find something, an owner that finds nothing is left out, and the others have what they had.
+        var required = Of(Things(true, null, count), counted);
+        Assert.Equal<object?[]>([[1, 2L], [2, 1L]], (await ReadAsync(required)).Rows.Select(row => row.ToArray()));
+
+        // What the things are narrowed by says which owners find one: only the first has a thing worth more than 15.
+        var rich = await ReadAsync(
+            Of(Things(true, Compare(SqlReadComparisonOperator.GreaterThan, worth, Named("least", SqlDataKind.Decimal)), count), counted),
+            values: new SqlReadValue("least", SqlDataKind.Decimal, 15m));
+        Assert.Equal<object?[]>([[1, 1L]], rich.Rows.Select(row => row.ToArray()));
+
+        // Groups a row is required to find one of need give nothing: that there is one is all that is asked.
+        var having = Of(Things(true, null));
+        Assert.Equal(new object?[] { 1, 2 }, (await ReadAsync(having)).Rows.Select(row => row[0]));
+
+        // The statement says as much: a join that leaves rows out, nothing worked out for it, and a count read as the
+        // group gives it, since a row that is there has a group.
+        var asked = (await StatementAsync(having)).Sql;
+        Assert.DoesNotContain("LEFT JOIN", asked);
+        Assert.Contains("JOIN (", asked);
+        Assert.DoesNotContain(" AS m0", asked);
+        var withCount = (await StatementAsync(required)).Sql;
+        Assert.Contains("r1.m0 AS c1", withCount);
+        Assert.DoesNotContain("COALESCE", withCount);
+        Assert.Contains("COALESCE(r1.m0, 0) AS c1", (await StatementAsync(Of(Things(false, null, count), counted))).Sql);
+
+        // Groups a row may find none of are read for what they give, and are refused where they give nothing.
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(Of(Things(false, null))));
+    }
+
+    [Fact]
     public async Task WhatTheRowsOfSomethingARowIsJoinedToComeToIsNothingWhereTheRowFindsNothingOfIt()
     {
         // Owners, the things that name their owner, and notes that name an owner too: one names none, and one an owner
@@ -1323,6 +1380,168 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.Equal<object?[]>([[1, 10.00m], [2, 5.00m]], worthy.Rows.Select(row => row.ToArray()));
     }
 
+    // The page cut first
+
+    [Fact]
+    public async Task ThePageIsCutBeforeWhatIsJoinedIsWorkedOutWhereNothingJoinedDecidesTheRowsOrTheirOrder()
+    {
+        // Owners, the things of an owner, and the parts of a thing. An owner has a name, and two columns that are
+        // called what the number of a row and the count of all rows are called where a page is cut.
+        var owners = await MakeAsync("owners", "id int NOT NULL PRIMARY KEY, name varchar(20), n int, t int");
+        var things = await MakeAsync("things", "id int NOT NULL PRIMARY KEY, owner_id int");
+        var parts = await MakeAsync("parts", "id int NOT NULL PRIMARY KEY, thing_id int, worth decimal(9, 2)");
+        await InsertAsync(
+            owners, ["id", "name", "n", "t"], [1, "Ada", 10, 100], [2, "Grace", 20, 200], [3, "Edsger", 30, 300], [4, "Barbara", 40, 400], [5, "Alan", 50, 500]);
+        await InsertAsync(things, ["id", "owner_id"], [1, 1], [2, 1], [3, 2], [4, null], [5, 4]);
+        await InsertAsync(parts, ["id", "thing_id", "worth"], [1, 1, 4.00m], [2, 1, 6.00m], [3, 3, 5.00m], [4, 4, 100.00m], [5, null, 1000.00m]);
+        var id = Column("t0", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var name = Column("t0", "name", SqlDataKind.String);
+        var n = Column("t0", "n", SqlDataKind.Int32);
+        var t = Column("t0", "t", SqlDataKind.Int32);
+        var thingId = Column("r1", "id", SqlDataKind.Int32) with { IsNullable = false };
+        var ownerId = Column("r1", "owner_id", SqlDataKind.Int32);
+        var partOf = Column("r1r1", "thing_id", SqlDataKind.Int32);
+        var partWorth = new SqlReadGroupedValue("r1r1", Sum(Column("r1r1", "worth", SqlDataKind.Decimal)));
+        var ofThing = new SqlReadJoin(
+            new SqlReadSource(parts, "r1r1") { Grouped = new(new(new(parts, "r1r1"), [], null), [partOf], [partWorth.Aggregate]) },
+            Compare(SqlReadComparisonOperator.Equal, partOf, thingId));
+        var thingCount = new SqlReadGroupedValue("r1", Count());
+        var totalWorth = new SqlReadGroupedValue("r1", Sum(partWorth));
+        var ofOwner = new SqlReadJoin(
+            new SqlReadSource(things, "r1")
+            {
+                Grouped = new(new(new(things, "r1"), [ofThing], null), [ownerId], [thingCount.Aggregate, totalWorth.Aggregate]),
+            },
+            Compare(SqlReadComparisonOperator.Equal, ownerId, id));
+
+        // The owners by name, each with how many things it has and what the parts of those are worth.
+        var read = new SqlRead
+        {
+            From = new(owners, "t0"),
+            Joins = [ofOwner],
+            Outputs = [name, id, n, t, thingCount, totalWorth],
+            OrderBy = [new(0)],
+        };
+        object?[][] byName =
+        [
+            ["Ada", 1, 10, 100, 2L, 10.00m],
+            ["Alan", 5, 50, 500, 0L, null],
+            ["Barbara", 4, 40, 400, 1L, null],      // its one thing has no parts
+            ["Edsger", 3, 30, 300, 0L, null],
+            ["Grace", 2, 20, 200, 1L, 5.00m],
+        ];
+        async Task<SqlReadResult> PageOfTwoAsync(SqlRead of, long offset, params SqlReadValue[] values) => await Controller.QueryAsync(
+            new ReadQuery { Read = of, Values = values, Limit = 2, Offset = offset, RunAs = AbcDwRoles.ConsumerReads, CountsRows = true });
+        async Task<string> StatementAsync(SqlRead of, params SqlReadValue[] values) => (await Controller.QueryAsync(new GetReadStatementQuery(
+            new ReadQuery { Read = of, Values = values, Limit = 2, RunAs = AbcDwRoles.ConsumerReads, CountsRows = true }))).Sql;
+
+        // Every page holds the rows it held, says whether rows follow, and how many there are in all.
+        for (var offset = 0; offset <= 4; offset += 2)
+        {
+            var page = await PageOfTwoAsync(read, offset);
+            Assert.Equal<object?[]>(byName.Skip(offset).Take(2).ToArray(), page.Rows.Select(row => row.ToArray()));
+            Assert.Equal(offset < 3, page.HasMore);
+            Assert.Equal(5, page.TotalRows);
+        }
+
+        var past = await PageOfTwoAsync(read, 6);
+        Assert.Empty(past.Rows);
+        Assert.Null(past.TotalRows);
+
+        // The page is cut from the owners alone, before their things are taken together: no range of row numbers
+        // is left to cut it by. The number and the count are named apart from the columns called the same.
+        var cutFirst = await StatementAsync(read);
+        Assert.DoesNotContain("r.n > @", cutFirst);
+        Assert.Contains(" AS nn", cutFirst);
+        Assert.Contains(" AS tt", cutFirst);
+
+        // Narrowed and ordered by columns of the owners themselves, the page is still cut first.
+        var some = read with
+        {
+            Where = Compare(SqlReadComparisonOperator.GreaterThan, n, Named("least", SqlDataKind.Int32)),
+            OrderBy = [new(2, Descending: true)],
+        };
+        var least = new SqlReadValue("least", SqlDataKind.Int32, 15);
+        Assert.DoesNotContain("r.n > @", await StatementAsync(some, least));
+        var first = await PageOfTwoAsync(some, 0, least);
+        Assert.Equal<object?[]>([byName[1], byName[2]], first.Rows.Select(row => row.ToArray()));
+        Assert.True(first.HasMore);
+        Assert.Equal(4, first.TotalRows);
+        Assert.Equal<object?[]>([byName[3], byName[4]], (await PageOfTwoAsync(some, 2, least)).Rows.Select(row => row.ToArray()));
+
+        // Ordered by what the things come to, every owner's things are taken together before a page can be cut: the
+        // rows are numbered with everything joined to them, as before, and give what they gave.
+        var byThings = read with { OrderBy = [new(4, Descending: true), new(1)] };
+        Assert.Contains("r.n > @", await StatementAsync(byThings));
+        Assert.Equal<object?[]>([byName[0], byName[4]], (await PageOfTwoAsync(byThings, 0)).Rows.Select(row => row.ToArray()));
+        Assert.Equal<object?[]>([byName[2], byName[3]], (await PageOfTwoAsync(byThings, 2)).Rows.Select(row => row.ToArray()));
+        Assert.Equal<object?[]>([byName[1]], (await PageOfTwoAsync(byThings, 4)).Rows.Select(row => row.ToArray()));
+
+        // So it is where what the things come to narrows the owners.
+        var withThings = read with { Where = Compare(SqlReadComparisonOperator.GreaterThan, thingCount, Named("none", SqlDataKind.Int64)) };
+        var none = new SqlReadValue("none", SqlDataKind.Int64, 0L);
+        Assert.Contains("r.n > @", await StatementAsync(withThings, none));
+        var having = await PageOfTwoAsync(withThings, 0, none);
+        Assert.Equal<object?[]>([byName[0], byName[2]], having.Rows.Select(row => row.ToArray()));
+        Assert.Equal(3, having.TotalRows);
+
+        // And where an owner is required to have a thing: the things decide which owners there are.
+        var required = read with { Joins = [ofOwner with { IsRequired = true }] };
+        Assert.Contains("r.n > @", await StatementAsync(required));
+        Assert.Equal<object?[]>([byName[0], byName[2]], (await PageOfTwoAsync(required, 0)).Rows.Select(row => row.ToArray()));
+        Assert.Equal<object?[]>([byName[4]], (await PageOfTwoAsync(required, 2)).Rows.Select(row => row.ToArray()));
+    }
+
+    [Fact]
+    public async Task WhatIsJoinedByATextIsWorkedOutForTheRowsOfThePageWhateverRuleEitherColumnIsComparedBy()
+    {
+        // Owners told apart by a code, and things that name their owner by it: in one table in a column the database
+        // compares by the rule it compares the codes by, in another in a column it compares by another rule.
+        var (one, other) = Controller.EngineName == "PostgreSQL" ? ("\"C\"", "\"und-x-icu\"") : ("Latin1_General_CS_AS", "Latin1_General_100_CS_AS");
+        var owners = await MakeAsync("owners", $"code varchar(5) COLLATE {one} NOT NULL PRIMARY KEY");
+        var ofOneRule = await MakeAsync("things", $"id int NOT NULL PRIMARY KEY, owner_code varchar(5) COLLATE {one}");
+        var ofTwoRules = await MakeAsync("others", $"id int NOT NULL PRIMARY KEY, owner_code varchar(5) COLLATE {other}");
+        await InsertAsync(owners, ["code"], ["MA"], ["ma"], ["NY"], ["TX"]);
+        foreach (var table in new[] { ofOneRule, ofTwoRules })
+        {
+            await InsertAsync(table, ["id", "owner_code"], [1, "MA"], [2, "MA"], [3, "ma"], [4, "MA "], [5, null], [6, "TX"]);
+        }
+
+        async Task<SqlReadColumn> DescribedAsync(SqlObjectName table, string alias, string name)
+        {
+            var column = (await Controller.QueryAsync(new GetRelationColumnsQuery(table) { WithComments = false }))!.Single(each => each.Name == name);
+            return new(alias, new(name), column.Column!.DataKind, column.IsFixedWidth) { ComparesExactly = column.ComparesExactly, Collation = column.Collation };
+        }
+
+        var code = await DescribedAsync(owners, "t0", "code");
+        foreach (var things in new[] { ofOneRule, ofTwoRules })
+        {
+            var owner = await DescribedAsync(things, "r1", "owner_code");
+            var count = new SqlReadGroupedValue("r1", Count());
+            var read = new SqlRead
+            {
+                From = new(owners, "t0"),
+                Joins =
+                [
+                    new(
+                        new SqlReadSource(things, "r1") { Grouped = new(new(new(things, "r1"), [], null), [owner], [count.Aggregate]) },
+                        Compare(SqlReadComparisonOperator.Equal, owner, code)),
+                ],
+                Outputs = [code, count],
+                OrderBy = [new(0)],
+            };
+
+            // A code is another code in small letters and with a space at its end, under either rule: two things
+            // are of MA, one of ma, none of NY, and one of TX. Each page of two says so.
+            var first = await ReadAsync(read, limit: 2);
+            var second = await ReadAsync(read, limit: 2, offset: 2);
+            Assert.Equal<object?[]>([["MA", 2L], ["NY", 0L]], first.Rows.Select(row => row.ToArray()));
+            Assert.True(first.HasMore);
+            Assert.Equal<object?[]>([["TX", 1L], ["ma", 1L]], second.Rows.Select(row => row.ToArray()));
+            Assert.False(second.HasMore);
+        }
+    }
+
     // What has to be there, and what a row leads to
 
     [Fact]
@@ -1388,6 +1607,87 @@ public abstract class ReadContractTests(SqlEngineFixture engine) : SqlContractTe
         Assert.DoesNotContain("AS k", plain);
         Assert.DoesNotContain("LEFT JOIN", plain);
         Assert.Contains("WHERE r.n > @p1 AND r.n <= @p1 + @p2 + 1", plain);
+    }
+
+    [Fact]
+    public async Task TwoColumnsOfTextAreAlsoSetAgainstEachOtherAsTheyStandWhereTheDatabaseComparesBothByOneRule()
+    {
+        // Words with what they mean, and the same words said in two tables: one whose column the database compares
+        // by the rule it compares the column of the meanings by, and one whose column it compares by another. Both
+        // rules are named, and neither is the one a database has for text as it comes, which PostgreSQL lets give
+        // way to any other.
+        var (one, other) = Controller.EngineName == "PostgreSQL" ? ("\"C\"", "\"und-x-icu\"") : ("Latin1_General_CS_AS", "Latin1_General_100_CS_AS");
+        var meanings = await MakeAsync("meanings", $"word varchar(10) COLLATE {one} NOT NULL PRIMARY KEY, meaning varchar(20)");
+        var said = await MakeAsync("said", $"id int NOT NULL PRIMARY KEY, word varchar(10) COLLATE {one}");
+        var shouted = await MakeAsync("shouted", $"id int NOT NULL PRIMARY KEY, word varchar(10) COLLATE {other}");
+        await InsertAsync(meanings, ["word", "meaning"], ["ma", "mother"], ["MA", "a degree"]);
+        foreach (var table in new[] { said, shouted })
+        {
+            await InsertAsync(table, ["id", "word"], [1, "ma"], [2, "MA"], [3, "MA "], [4, null], [5, "Ma"]);
+        }
+
+        // Each column as the database describes it: whether it compares it exactly, and by which rule.
+        async Task<SqlReadColumn> DescribedAsync(SqlObjectName table, string alias, string name)
+        {
+            var columns = await Controller.QueryAsync(new GetRelationColumnsQuery(table) { WithComments = false });
+            var column = columns!.Single(each => each.Name == name);
+            return new(alias, new(name), column.Column!.DataKind, column.IsFixedWidth)
+            {
+                ComparesExactly = column.ComparesExactly, Collation = column.Collation,
+            };
+        }
+
+        var meaning = await DescribedAsync(meanings, "j1", "word");
+        async Task<(string Statement, string?[] Meanings, SqlReadColumn Word)> JoinedAsync(SqlObjectName table)
+        {
+            var word = await DescribedAsync(table, "t0", "word");
+            var read = new SqlRead
+            {
+                From = new(table, "t0"),
+                Joins = [new(new(meanings, "j1"), Compare(SqlReadComparisonOperator.Equal, meaning, word))],
+                Outputs = [Column("t0", "id", SqlDataKind.Int32), Column("j1", "meaning", SqlDataKind.String)],
+                OrderBy = [new(0)],
+            };
+            var statement = await Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery { Read = read, Limit = 10, RunAs = AbcDwRoles.ConsumerReads }));
+            var rows = await ReadAsync(read);
+            return (statement.Sql, rows.Rows.Select(row => (string?)row[1]).ToArray(), word);
+        }
+
+        var quoted = Controller.Dialect.Quote(new SqlColumnName("word"));
+        var asTheyStand = $"j1.{quoted} = t0.{quoted}";
+        var ofOneRule = await JoinedAsync(said);
+        var ofTwoRules = await JoinedAsync(shouted);
+
+        // A word finds its meaning character for character either way: capitals count, and so does a space at the end.
+        string?[] found = ["mother", "a degree", null, null, null];
+        Assert.Equal(found, ofOneRule.Meanings);
+        Assert.Equal(found, ofTwoRules.Meanings);
+
+        // The database says by which rule it compares each column, and that the two tables differ in it.
+        Assert.NotNull(meaning.Collation);
+        Assert.Equal(meaning.Collation, ofOneRule.Word.Collation);
+        Assert.NotNull(ofTwoRules.Word.Collation);
+        Assert.NotEqual(meaning.Collation, ofTwoRules.Word.Collation);
+
+        // Columns of one rule are set against each other as they stand, which is what an index on either answers:
+        // alone where the database compares them exactly, and beside the exact comparison where it does not.
+        // Columns of two rules are compared exactly and in no other way, since a database may refuse to choose.
+        Assert.Contains(asTheyStand, ofOneRule.Statement);
+        Assert.DoesNotContain(asTheyStand, ofTwoRules.Statement);
+        Assert.Equal(meaning.ComparesExactly, !ofOneRule.Statement.Contains($"{asTheyStand} AND ", StringComparison.Ordinal));
+
+        // A column whose rule is not known is compared with one that is as it was before the rule was told: as it
+        // stands where the database compares both exactly, and exactly alone where it does not.
+        var unknown = new SqlRead
+        {
+            From = new(said, "t0"),
+            Joins = [new(new(meanings, "j1"), Compare(SqlReadComparisonOperator.Equal, meaning, ofOneRule.Word with { Collation = null }))],
+            Outputs = [Column("t0", "id", SqlDataKind.Int32), Column("j1", "meaning", SqlDataKind.String)],
+            OrderBy = [new(0)],
+        };
+        var notKnown = (await Controller.QueryAsync(new GetReadStatementQuery(new ReadQuery { Read = unknown, Limit = 10, RunAs = AbcDwRoles.ConsumerReads }))).Sql;
+        Assert.Equal(meaning.ComparesExactly, notKnown.Contains(asTheyStand, StringComparison.Ordinal));
+        Assert.Equal(found, (await ReadAsync(unknown)).Rows.Select(row => (string?)row[1]).ToArray());
     }
 
     [Fact]

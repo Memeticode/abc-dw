@@ -449,6 +449,78 @@ public sealed class SemanticQueryTests
     }
 
     [Fact]
+    public void ACountOfWhatAMemberItselfLeadsToIsNeverEmptyByWhicheverWayItIsSaid()
+    {
+        static Expression Said(string text) => ExpressionText.Read(text);
+        static EntityAttributeField Worked(string id, string expression) => new() { Id = id, Kind = ValueKind.Integer, Expression = Said(expression) };
+        var customers = OpenOrderFixture.Customers with
+        {
+            EntityAttributeFields =
+            [
+                .. OpenOrderFixture.Customers.EntityAttributeFields,
+                Worked("read-off", "orders.where(is-overdue).order-count"),
+                Worked("named", "order-count"),
+                Worked("and-one", "add(orders.count(), 1)"),
+            ],
+        };
+        var orders = OpenOrderFixture.Orders with
+        {
+            EntityAttributeFields = [.. OpenOrderFixture.Orders.EntityAttributeFields, Worked("of-its-customer", "customer.orders.count()")],
+            PopulationAttributeFields =
+            [
+                .. OpenOrderFixture.Orders.PopulationAttributeFields,
+                new() { Id = "how-many", Kind = ValueKind.Integer, Expression = Said("order-count") },
+                new() { Id = "open-many", Kind = ValueKind.Integer, Expression = Said("members().open-orders.order-count") },
+            ],
+        };
+        var model = new SemanticModel { Populations = [customers, orders, OpenOrderFixture.Tickets] };
+        model.Check();
+        static string Members(string population, params string[] paths) =>
+            $$"""{ "root": { "id": "asked", "kind": "members", "source": { "population": "{{population}}" }, "fields": [{{string.Join(", ", paths.Select((path, at) => $$"""{ "id": "f{{at}}", "path": "{{path}}" }"""))}}] } }""";
+        (string Path, bool Nullable)[] Told(string population, params string[] paths) =>
+            Described(Members(population, paths), model).Columns.Select(column => (column.Path!, column.Nullable)).ToArray();
+
+        // How many orders a customer has is a number for every customer, zero for one with none: counted where it
+        // stands, of all its orders or of those a condition or a subset takes, read off them as what their population
+        // says, by the way through the field, through a field worked out from it, and as a field that is the way to
+        // such a field.
+        Assert.All(
+            Told(
+                "customers",
+                "order-count", "open-count", "urgent-tickets", "read-off", "named", "orders.order-count", "orders.open-orders.order-count",
+                "open-orders.order-count", "orders.open-many", "orders.how-many"),
+            told => Assert.False(told.Nullable, told.Path));
+
+        // A calculation with a count in it is told as any calculation, and what the orders come to may be nothing.
+        Assert.All(Told("customers", "and-one", "spend", "open-rate", "name"), told => Assert.True(told.Nullable, told.Path));
+
+        // Behind a field that leads to one entity there may be no entity to count for: an order with no customer has
+        // nothing there, however the count is said.
+        Assert.All(
+            Told("orders", "customer.order-count", "customer.open-count", "of-its-customer", "customer.orders.order-count"),
+            told => Assert.True(told.Nullable, told.Path));
+
+        // What a population says of all its members is a count where it is one, by its own expression, by the name of
+        // another that is one, or read off some of the members.
+        var all = Described(
+            """
+            {
+              "root": {
+                "id": "asked", "kind": "aggregate", "source": { "population": "orders" },
+                "attributes": [
+                  { "id": "count", "attribute": "order-count" }, { "id": "open", "attribute": "open-count" }, { "id": "named", "attribute": "how-many" },
+                  { "id": "read-off", "attribute": "open-many" }, { "id": "rate", "attribute": "open-rate" }, { "id": "total", "attribute": "total-amount" }
+                ]
+              }
+            }
+            """,
+            model);
+        Assert.Equal(
+            [("count", false), ("open", false), ("named", false), ("read-off", false), ("rate", true), ("total", true)],
+            all.Columns.Select(column => (column.Id, column.Nullable)));
+    }
+
+    [Fact]
     public void WhatAPopulationSaysOfTheMembersAMemberLeadsToIsAColumnOfThatMember()
     {
         var customers = Described(CustomerOrders, QueryFixtures.Spending);

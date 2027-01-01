@@ -78,7 +78,7 @@ public abstract class DataTransformationRebuildContractTests(SqlEngineFixture en
         var views = new[]
         {
             DataValidationView.NameOf(DataValidationSubject.Transformation(sales.Id), DataValidationLevel.Aggregate, 1),
-            DataValidationView.Of(validation).Name,
+            DataValidationView.NameOf(validation),
         };
         var parts = await PartsOfTableAsync(sales);
         Assert.Equal(4, parts.Length);

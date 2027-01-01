@@ -339,7 +339,8 @@ public sealed partial class SqlServerSqlDbController
                         THEN CAST(c.precision AS int) END,
                    CASE WHEN o.type = 'U' AND TYPE_NAME(c.system_type_id) IN ('decimal', 'numeric', 'money', 'smallmoney')
                         THEN CAST(c.scale AS int) END,
-                   CASE WHEN o.type = 'U' THEN CAST(ep.value AS nvarchar(4000)) END
+                   CASE WHEN o.type = 'U' THEN CAST(ep.value AS nvarchar(4000)) END,
+                   c.collation_name
             FROM sys.columns c
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
@@ -360,7 +361,10 @@ public sealed partial class SqlServerSqlDbController
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetInt32(7),
                 reader.IsDBNull(8) ? null : reader.GetInt32(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9)),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+
+                // Only a column of text has a collation, and a view's column has the one its text comes out with.
+                Collation: reader.IsDBNull(10) ? null : reader.GetString(10)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));

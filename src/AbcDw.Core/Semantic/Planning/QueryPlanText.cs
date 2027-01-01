@@ -3,6 +3,11 @@ using System.Text;
 namespace AbcDw.Semantic;
 
 /// <summary>Writes a plan as text, the same every time: every node with what it reads, which rows count for each value, and what a row is told by.</summary>
+/// <remarks>
+/// A condition is written as it is found in the data, with the parameter that holds each value
+/// it states. What a plan tells one condition from another by is the condition as it was
+/// written, value and all: that is for comparing, and is never written here.
+/// </remarks>
 internal static class QueryPlanText
 {
     public static string Write(QueryPlan plan)
@@ -77,10 +82,23 @@ internal static class QueryPlanText
             ? $"which an expression makes of entities of {declaredBy.InWords}"
             : $"{(isPart ? "a piece of" : "which is")} attribute '{attribute}' of {declaredBy.InWords}";
 
-    /// <summary>One thing the members a row leads to come to, with the conditions those it is made of meet, as they are written.</summary>
+    /// <summary>One thing the members a row leads to come to, with the conditions those it is made of meet, each as it is found in the data.</summary>
     private static string Said(PlannedRelatedMeasure measure) =>
         $"{measure.Aggregate}({(measure.Argument is { } argument ? Said(argument) : "")})"
-        + (measure.Conditions.Count == 0 ? "" : $" where {string.Join(" and ", measure.Conditions.Select(each => each.Reference))}");
+        + (measure.Conditions.Count == 0 ? "" : $" where {string.Join(" and ", measure.Conditions.Select(each => Said(each.Condition)))}");
+
+    /// <summary>One condition members meet: where it comes from, by the ID of what states it where it has one, and the condition as it is found in the data.</summary>
+    private static string Said(PlannedPredicate predicate) =>
+        $"{predicate.Origin switch
+        {
+            PredicateOrigin.Restriction => $"meets restriction {predicate.Reference}",
+            PredicateOrigin.Filter => $"meets filter {predicate.Reference}",
+            PredicateOrigin.PathFilter => $"meets path filter {predicate.Reference}",
+            PredicateOrigin.PathMatch => $"leads to at least one member through {predicate.Reference}, as the path filters leave them",
+            PredicateOrigin.NodeFilter => $"meets the filter of node {predicate.Reference}",
+            PredicateOrigin.Taken => predicate.DeclaredBy is { } by ? $"is taken by {by}" : "is taken by an expression",
+            _ => "meets the filter of the measure",
+        }}: {Said(predicate.Condition)}";
 
     private static string Kind(ValueKind kind, string? entity, bool isNullable) =>
         (entity is null ? kind.ToString() : $"entity '{entity}' by {kind}") + (isNullable ? ", may be empty" : "");
@@ -124,13 +142,28 @@ internal static class QueryPlanText
                 // The members are those of the row itself, or of an entity the row leads to, which is joined for them.
                 var isOfTheRow = related.Owner.Alias == source.Alias;
                 Line(indent, $"works out for each row, from the members it leads to through {related.Through}, as {related.Alias}");
+
+                // Which path filters of the context narrow these members, each with the fields it is followed by: the
+                // same field is read once for each set of them.
+                foreach (var filter in related.NarrowedAlong)
+                {
+                    Line(indent + 1, $"narrowed along path filter {filter.Id}, which is followed through {string.Join(" > ", filter.Through)}");
+                }
+
                 Reads(indent + 1, related.Source);
                 WorksOut(indent + 2, related.Source);
                 CountsOnce(indent + 1, related.KeyChecks);
                 Line(indent + 1, "members");
                 Line(indent + 2, $"leads back to {(isOfTheRow ? "the row" : "the entity the row leads to")} by {related.Relation}: " +
                                  $"{Said(related.Back)} is {Said(related.Owner)}");
-                Line(indent + 1, "gives");
+                foreach (var condition in related.Conditions)
+                {
+                    Line(indent + 2, Said(condition));
+                }
+
+                Line(indent + 1, related.Measures.Count == 0 ? "gives nothing that is read: it is found for the path filters that go through it" : "gives");
+
+                // What an expression takes some of the members by is written with the one thing it counts for.
                 foreach (var measure in related.Measures)
                 {
                     Line(indent + 2, $"{Said(measure)} {measure.Kind}, {OfAttribute(measure.Attribute, measure.DeclaredBy, measure.IsPart)}: " +
@@ -139,12 +172,6 @@ internal static class QueryPlanText
                                          : isOfTheRow
                                              ? "zero for a row that leads to no member"
                                              : "zero where the entity leads to no member, and nothing for a row that leads to no such entity"));
-
-                    // What an expression takes some of the members by counts for this one thing alone.
-                    foreach (var condition in measure.Conditions)
-                    {
-                        Line(indent + 3, $"of the members where {condition.Reference}: {Said(condition.Condition)}");
-                    }
                 }
             }
         }
@@ -274,14 +301,7 @@ internal static class QueryPlanText
 
         foreach (var predicate in members.Predicates)
         {
-            Line($"{predicate.Origin switch
-            {
-                PredicateOrigin.Restriction => $"meets restriction {predicate.Reference}",
-                PredicateOrigin.Filter => $"meets filter {predicate.Reference}",
-                PredicateOrigin.NodeFilter => $"meets the filter of node {predicate.Reference}",
-                PredicateOrigin.Taken => $"is taken by an expression where {predicate.Reference}",
-                _ => "meets the filter of the measure",
-            }}: {Said(predicate.Condition)}");
+            Line(Said(predicate));
         }
 
         foreach (var row in members.Rows)

@@ -88,6 +88,10 @@ public sealed class SqlServerDatabaseTests(SqlServerFixture sqlServer) : Databas
 
 public sealed class SqlServerDeploymentEnvironmentTests(SqlServerFixture sqlServer) : DeploymentEnvironmentContractTests(sqlServer);
 
+public sealed class SqlServerEnvironmentVariableTests(SqlServerFixture sqlServer) : EnvironmentVariableContractTests(sqlServer);
+
+public sealed class SqlServerEnvironmentVariableSqlTests(SqlServerFixture sqlServer) : EnvironmentVariableSqlContractTests(sqlServer);
+
 public sealed class SqlServerSecretStoreTests(SqlServerFixture sqlServer) : SecretStoreContractTests(sqlServer);
 
 public sealed class SqlServerUserAccessTests(SqlServerFixture sqlServer) : UserAccessContractTests(sqlServer);
@@ -119,6 +123,8 @@ public sealed class SqlServerLinkContractTests(SqlServerFixture sqlServer) : Lin
 public sealed class SqlServerDataConnectionContractTests(SqlServerFixture sqlServer) : DataConnectionContractTests(sqlServer);
 
 public sealed class SqlServerDataTransformationTests(SqlServerFixture sqlServer) : DataTransformationContractTests(sqlServer);
+
+public sealed class SqlServerDataTransformationReadableTests(SqlServerFixture sqlServer) : DataTransformationReadableContractTests(sqlServer);
 
 public sealed class SqlServerDataRefreshTests(SqlServerFixture sqlServer) : DataRefreshContractTests(sqlServer);
 
@@ -183,6 +189,12 @@ public sealed class SqlServerScalarExpressionTests(SqlServerFixture sqlServer) :
 
 public sealed class SqlServerPopulationExpressionTests(SqlServerFixture sqlServer) : PopulationExpressionContractTests(sqlServer);
 
+public sealed class SqlServerPathFilterTests(SqlServerFixture sqlServer) : PathFilterContractTests(sqlServer);
+
+public sealed class SqlServerPathFilterEdgeTests(SqlServerFixture sqlServer) : PathFilterEdgeContractTests(sqlServer);
+
+public sealed class SqlServerPageLookupTests(SqlServerFixture sqlServer) : PageLookupContractTests(sqlServer);
+
 public sealed class SqlServerSemanticQueryTests(SqlServerFixture sqlServer) : SemanticQueryContractTests(sqlServer)
 {
     /// <summary>
@@ -219,3 +231,5 @@ public sealed class SqlServerSemanticControllerTests(SqlServerFixture sqlServer)
 public sealed class SqlServerReportControllerTests(SqlServerFixture sqlServer) : ReportControllerContractTests(sqlServer);
 
 public sealed class SqlServerReportDateRangeTests(SqlServerFixture sqlServer) : ReportDateRangeContractTests(sqlServer);
+
+public sealed class SqlServerReportSelectionTests(SqlServerFixture sqlServer) : ReportSelectionContractTests(sqlServer);

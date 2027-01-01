@@ -2,8 +2,8 @@ namespace AbcDw;
 
 /// <summary>
 /// The tables that record what the deployment itself is set to, in the <see cref="Schema"/>
-/// schema: every revision of its environment, and the secrets it keeps, each as its key
-/// sealed it. And how a row of each is written and read.
+/// schema: every revision of its environment, every change to its environment variables, and
+/// the secrets it keeps, each as its key sealed it. And how a row of each is written and read.
 /// </summary>
 /// <remarks>
 /// The tables are AbcDw's own. They are created when the database is set up, as
@@ -15,6 +15,7 @@ internal static class DeploymentRegistry
 
     public static readonly SqlObjectName Environments = new(Schema, "environment");
     public static readonly SqlObjectName Secrets = new(Schema, "secret");
+    public static readonly SqlObjectName Variables = new(Schema, "environment_variable");
 
     private static readonly SqlColumnName Revision = new("revision");
     private static readonly SqlColumnName Name = new("name");
@@ -27,6 +28,9 @@ internal static class DeploymentRegistry
     private static readonly SqlColumnName SealedValue = new("sealed_value");
     private static readonly SqlColumnName KeyId = new("key_id");
     private static readonly SqlColumnName Description = new("description");
+    private static readonly SqlColumnName Kind = new("kind");
+    private static readonly SqlColumnName Value = new("value");
+    private static readonly SqlColumnName IsRemoved = new("is_removed");
 
     /// <summary>The longest name of a colour that is kept, which leaves room for colours to come.</summary>
     private const int MaxColorLength = 20;
@@ -70,6 +74,28 @@ internal static class DeploymentRegistry
             ],
             KeyColumns = [Name],
         },
+
+        // What each environment variable was given each time it was changed, and that it was
+        // removed when it was. What a variable is now is its latest row, and a variable whose
+        // latest row says it was removed is none. The value is kept as it is written, which
+        // is the one way a value of its kind is written.
+        new SqlTable
+        {
+            Name = Variables,
+            Columns =
+            [
+                Text(Name, EnvironmentVariable.MaxNameLength),
+                new SqlColumn { Name = Revision, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Kind, 20, isNullable: true),
+                Text(Value, EnvironmentVariable.MaxValueLength, isNullable: true),
+                Text(Description, DescriptionRules.MaxLength, isNullable: true),
+                new SqlColumn { Name = IsRemoved, DataKind = SqlDataKind.Boolean, IsNullable = false },
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+                Text(ChangedBy, SqlContext.MaxUserLength, isNullable: true),
+                Text(Comment, SqlContext.MaxCommentLength, isNullable: true),
+            ],
+            KeyColumns = [Name, Revision],
+        },
     ];
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
@@ -93,6 +119,55 @@ internal static class DeploymentRegistry
             revision.ChangedBy,
             revision.Comment,
         ]]);
+
+    /// <summary>
+    /// The command that records a change to an environment variable. It fails when the variable
+    /// has a change of that number already, which is what keeps two changes that are made at
+    /// the same moment from both being recorded as the next.
+    /// </summary>
+    public static InsertRowsCommand Record(EnvironmentVariableChange change) => new(
+        Variables,
+        [Name, Revision, Kind, Value, Description, IsRemoved, ChangedAt, ChangedBy, Comment],
+        [[
+            change.Name,
+            change.Revision,
+            change.Variable?.Kind.ToString(),
+            change.Variable?.Value,
+            change.Variable?.Description,
+            change.Variable is null,
+            change.ChangedAt,
+            change.ChangedBy,
+            change.Comment,
+        ]]);
+
+    /// <summary>The filter that finds the changes to one environment variable.</summary>
+    public static SqlFilter[] VariableIs(string name) => [new(Name, SqlFilterOperator.Equal, name)];
+
+    /// <summary>
+    /// The change a row of the table records. A kind that is not one this version knows, which
+    /// a later one may have kept, is read as text: the value is there as it was written.
+    /// </summary>
+    public static EnvironmentVariableChange ToVariableChange(RegistryRow row)
+    {
+        var name = row.Text(Name);
+        return new EnvironmentVariableChange(
+            name,
+            (int)row[Revision]!,
+            (bool)row[IsRemoved]!
+                ? null
+                : new EnvironmentVariable
+                {
+                    Name = name,
+                    Kind = Enum.TryParse<EnvironmentVariableKind>((string?)row[Kind], out var kind) && Enum.IsDefined(kind)
+                        ? kind
+                        : EnvironmentVariableKind.Text,
+                    Value = (string?)row[Value] ?? "",
+                    Description = (string?)row[Description],
+                },
+            (DateTimeOffset)row[ChangedAt]!,
+            (string?)row[ChangedBy],
+            (string?)row[Comment]);
+    }
 
     /// <summary>
     /// The command that keeps a secret, in place of the one of its name when there is one.

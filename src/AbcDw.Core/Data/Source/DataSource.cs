@@ -184,7 +184,7 @@ public sealed class DataSource
                     $"Data source '{Id}' is said to be a directory and a database both. It is one or the other.");
             }
 
-            AllowedDirectories.CheckRelative(
+            AllowedDirectories.CheckWritten(
                 Directory ?? throw new ArgumentException(
                     $"Data source '{Id}' does not say which directory of connection '{DirectoryConnectionId}' it reads."));
             return;

@@ -740,7 +740,8 @@ public sealed class DataRefreshController(ISqlDbController sql)
                     load);
             }
 
-            var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+            var objects = new DataTransformationInternalDefinition(
+                transformation, sql.Dialect, await Transformations.ValuesOfAsync(transformation, context, cancellationToken));
             var table = objects.OutputTable.Name;
 
             // Which definition published what the table holds, for a run that is to refresh incrementally.
@@ -754,6 +755,9 @@ public sealed class DataRefreshController(ISqlDbController sql)
                     .Select(DataRefreshRegistry.ToPublication)
                     .FirstOrDefault()
                 : null;
+
+            // A database that was set up before it kept which tables hold rows of an earlier value keeps none.
+            var keepsEarlierValues = await DataRefreshRegistry.KeepsEarlierValuesAsync(sql, context, cancellationToken);
 
             // Disposing the batch without committing it undoes everything it did.
             await using var batch = await sql.BeginBatchAsync(context, statementTimeout, cancellationToken);
@@ -786,6 +790,13 @@ public sealed class DataRefreshController(ISqlDbController sql)
                 DataRefreshRegistry.Publish(new DataTransformationPublication(
                     transformation.Id, transformation.Revision, executionId, publishedAt, rowsAfter)),
                 cancellationToken);
+
+            // A reload leaves every row as the present values of the variables produce it. An
+            // incremental load leaves the rows it does not touch as they were loaded.
+            if (keepsEarlierValues && load.Value.Type is DataRefreshType.Reload)
+            {
+                await batch.ExecuteAsync(DataRefreshRegistry.DeleteEarlierValues(transformation.Id), cancellationToken);
+            }
 
             // What checking its validations found was found of the rows it held before. It
             // goes with them, so that no validation is taken to have passed for rows it has
@@ -971,6 +982,33 @@ public sealed class DataRefreshController(ISqlDbController sql)
         {
             Cleared = await ReadClearedAsync(transformationId, execution, context, cancellationToken),
         };
+    }
+
+    /// <summary>
+    /// The earlier values of environment variables that the table of a transformation still
+    /// holds rows of, in order of the variables' names: for each variable its SQL names that
+    /// was given another value since the table was last loaded whole, the value it had then.
+    /// Empty when the table holds what the present values produce, and in a database that was
+    /// set up before this was kept.
+    /// </summary>
+    public async Task<IReadOnlyList<DataTransformationEarlierValue>> GetEarlierValuesAsync(
+        string transformationId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        DataTransformation.CheckId(transformationId);
+        if (!await DataRefreshRegistry.KeepsEarlierValuesAsync(sql, context, cancellationToken))
+        {
+            return [];
+        }
+
+        return (await ReadAllAsync(
+                DataRefreshRegistry.EarlierValues,
+                DataRefreshRegistry.OfTransformation(transformationId),
+                [],
+                context,
+                cancellationToken))
+            .Select(DataRefreshRegistry.ToEarlierValue)
+            .OrderBy(earlier => earlier.Variable, StringComparer.Ordinal)
+            .ToArray();
     }
 
     /// <summary>

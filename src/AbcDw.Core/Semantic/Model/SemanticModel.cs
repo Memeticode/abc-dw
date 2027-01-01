@@ -689,6 +689,199 @@ public sealed class SemanticModel
     }
 
     /// <summary>
+    /// A field that leads to many with every field it is worked out from, the nearest first:
+    /// the field itself, the field of the same entity its expression starts from, the field
+    /// that one starts from, and so on to the one that leads back by a relation field. The
+    /// open orders of a customer, worked out as <c>orders.open-orders</c>, are followed by
+    /// its orders.
+    /// </summary>
+    /// <remarks>
+    /// A field that leads back by a relation field is alone. So is one whose expression
+    /// starts from no such field of its own entity, which a model that was checked does not
+    /// hold, and a field that is worked out from itself is followed once round and no further.
+    /// </remarks>
+    /// <param name="owner">The population whose entity has the field.</param>
+    /// <param name="many">The field.</param>
+    internal static IReadOnlyList<EntityPopulationField> ChainOf(Population owner, EntityPopulationField many)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(many);
+        var chain = new List<EntityPopulationField> { many };
+        while (chain[^1].Expression is { } formula
+               && StartOf(formula) is FieldExpression { Receiver: null, Path: [var first, ..] }
+               && owner.EntityPopulationFields.FirstOrDefault(each => each.Id == first) is { } source
+               && chain.All(each => each.Id != source.Id))
+        {
+            chain.Add(source);
+        }
+
+        return chain;
+    }
+
+    /// <summary>
+    /// Whether what a population says of all its members is how many there are, of all of
+    /// them or of those an expression takes: a number whichever members are asked, zero where
+    /// there are none. A count that is written out is one, and so is what stands for one:
+    /// another attribute of the population that is a count, by its name alone or read off
+    /// some of the members.
+    /// </summary>
+    /// <param name="members">The population that says it.</param>
+    /// <param name="attribute">What it says.</param>
+    internal static bool IsCount(Population members, PopulationAttributeField attribute)
+    {
+        ArgumentNullException.ThrowIfNull(members);
+        ArgumentNullException.ThrowIfNull(attribute);
+        var followed = new HashSet<string>(StringComparer.Ordinal);
+        return Counts(attribute);
+
+        // An attribute that is worked out from itself, which a model that was checked does not hold, is followed once.
+        bool Counts(PopulationAttributeField said) => followed.Add(said.Id) && said.Expression switch
+        {
+            OperationExpression { Operation: "count" } => true,
+            FieldExpression { Receiver: null, Path: [var name] } => members.FindAttributeNamed(name, within: said.Id) is { } named && Counts(named),
+            FieldExpression { Receiver: not null, Path: [.., var last] } => members.FindAttribute(last) is { } read && Counts(read),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Whether a field of an entity, by the way to it, is how many entities the entity itself
+    /// leads to: all that a field of it leads to, or those of them an expression takes. Such
+    /// a field is a number for every entity, zero for one that leads to none. It is the way
+    /// through a field that leads to many to a count their population says, as
+    /// <c>orders.order-count</c> and <c>orders.open-orders.order-count</c> are, or a field
+    /// that an expression works out as such a way or as a count of its own, as
+    /// <c>orders.count()</c> and <c>orders.where(is-open).count()</c> are.
+    /// </summary>
+    /// <remarks>
+    /// A way that first goes to another entity is none: the customer of an order has so many
+    /// orders, and an order that leads to no customer has nothing there. Neither is a
+    /// calculation with a count in it: only what is a count and nothing else is told here.
+    /// </remarks>
+    /// <param name="entity">The population whose entity has the field.</param>
+    /// <param name="path">The way to the field, as it is asked.</param>
+    internal bool CountsOwn(Population entity, IReadOnlyList<string> path)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(path);
+        var followed = new HashSet<string>(StringComparer.Ordinal);
+        return ByWay(path);
+
+        // What their population says of the entities a field of the entity leads to, or of some of them.
+        bool Said(EntityPopulationField many, IEnumerable<string> rest)
+        {
+            if (FindByPlural(many.Target) is not { } members)
+            {
+                return false;
+            }
+
+            var steps = rest.ToArray();
+            return steps.Length > 0
+                && steps[..^1].All(subset => members.FindSubset(subset) is not null)
+                && members.FindAttribute(steps[^1]) is { } attribute
+                && IsCount(members, attribute);
+        }
+
+        bool ByWay(IReadOnlyList<string> asked)
+        {
+            var way = Unfold(entity, asked);
+            if (way.Circle is not null || way.Steps.Count == 0)
+            {
+                return false;
+            }
+
+            // Through a field of the entity itself that leads to many, to what is said of them.
+            if (entity.EntityPopulationFields.FirstOrDefault(each => each.Id == way.Steps[0]) is { } many)
+            {
+                return Said(many, way.Steps.Skip(1));
+            }
+
+            // A field of the entity that an expression works out, which is no way by itself: a count of what a field
+            // of the entity leads to, or what their population says read off them.
+            return way.Steps is [var field]
+                && entity.EntityAttributeFields.FirstOrDefault(each => each.Id == field) is { Expression: { } formula }
+                && followed.Add(field)
+                && formula switch
+                {
+                    OperationExpression { Operation: "count" } counted => OfItsOwn(counted.Receiver) is not null,
+                    FieldExpression { Receiver: { } all } read => OfItsOwn(all) is { } led && Said(led, read.Path),
+                    _ => false,
+                };
+        }
+
+        // The field of the entity itself that many entities an expression gives start from, where they do.
+        EntityPopulationField? OfItsOwn(Expression manyOf) =>
+            StartOf(manyOf) is FieldExpression { Receiver: null, Path: [var first, ..] }
+                ? entity.EntityPopulationFields.FirstOrDefault(each => each.Id == first)
+                : null;
+    }
+
+    /// <summary>
+    /// The first field that leads to many entities that an expression about one entity reads,
+    /// by whatever way: named in it, behind a field that leads to one entity, or in the
+    /// expression of a field it reads. Null when it reads none: everything it reads is of
+    /// the entity itself, or of an entity it leads to one of.
+    /// </summary>
+    /// <remarks>Nothing is checked here: a name the model does not have is passed over, and is for what reads the expression to tell.</remarks>
+    /// <param name="about">The population whose entity the expression is about.</param>
+    /// <param name="expression">The expression.</param>
+    /// <returns>
+    /// The population whose entity has the field, the ID of the field, and the field of an
+    /// entity whose expression it is read in, as a message names it, where the expression
+    /// itself does not name it.
+    /// </returns>
+    internal (Population Owner, string Field, string? By)? ManyReadBy(Population about, Expression expression)
+    {
+        ArgumentNullException.ThrowIfNull(about);
+        ArgumentNullException.ThrowIfNull(expression);
+        var followed = new HashSet<string>(StringComparer.Ordinal);
+        return Walk(about, expression, by: null);
+
+        (Population, string, string?)? Walk(Population population, Expression piece, string? by)
+        {
+            switch (piece)
+            {
+                case FieldExpression { Receiver: null } way:
+                    var at = population;
+                    foreach (var id in way.Path)
+                    {
+                        if (at.EntityPopulationFields.Any(each => each.Id == id))
+                        {
+                            return (at, id, by);
+                        }
+
+                        if (at.EntityRelationFields.FirstOrDefault(each => each.Id == id) is { } relation && FindBySingular(relation.Target) is { } target)
+                        {
+                            at = target;
+                            continue;
+                        }
+
+                        // A value is where a way ends. What works it out is read with it, each field once.
+                        var worked = FieldOfEntity(at, id);
+                        return at.EntityAttributeFields.FirstOrDefault(each => each.Id == id) is { Expression: { } formula } && followed.Add(worked)
+                            ? Walk(at, formula, by ?? worked)
+                            : null;
+                    }
+
+                    return null;
+
+                // What is read off many entities, and what is made of them, starts from the field that leads to them.
+                case FieldExpression { Receiver: { } all }:
+                    return Walk(population, all, by);
+
+                case OperationExpression done:
+                    return Walk(population, done.Receiver, by);
+
+                case FunctionExpression applied:
+                    return applied.Arguments.Select(argument => Walk(population, argument, by)).FirstOrDefault(found => found is not null);
+
+                default:
+                    return null;
+            }
+        }
+    }
+
+    /// <summary>
     /// Reads every expression the definitions carry, those of the entity fields of each
     /// population, of its fields that lead to many entities, and of its population fields:
     /// that each can be read, that it gives what it stands for, and that nothing is worked

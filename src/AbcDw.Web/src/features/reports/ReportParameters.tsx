@@ -1,13 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { DateRange, DateRangeParameter, ReportValues } from '../../api/reports'
+import type { DateRange, DateRangeParameter, ReportParameter, ReportSource, ReportValues, SelectionKey } from '../../api/reports'
+import { ReportSelection } from './ReportSelection'
+import { fits, settle, type ParameterValue } from './values'
 import { dayText } from './words'
-
-/**
- * How long the days are left alone before they are applied, in milliseconds: long enough
- * that stepping through days with the keys, or picking the second day right after the
- * first, asks for the report once and not for every step.
- */
-const settle = 350
 
 /**
  * What two days that are picked come to: the period they are, nothing picked, days that are
@@ -99,30 +94,49 @@ function Period({
 }
 
 /**
- * What a reader may set of a report, above what the report shows. Setting it changes
+ * What a reader may set of a report, above what the report shows: a control for each
+ * parameter the report declares, a period or a selection, side by side. Setting one changes
  * nothing that is kept: the report and its history stay as they are, and what is set is
  * sent with each page that is read.
  */
 export function ReportParameters({
-  periods,
+  parameters,
   applied,
   onApply,
+  source,
+  sourceKey,
 }: {
-  periods: DateRangeParameter[]
+  parameters: ReportParameter[]
   applied: ReportValues
-  /** Sets the period of one parameter, or clears it. */
-  onApply: (parameter: string, range: DateRange | undefined) => void
+  /** Sets one parameter, or clears it. */
+  onApply: (parameter: string, value: ParameterValue | undefined) => void
+  /** Where the report is read from, which is where what can be chosen is asked too. */
+  source: ReportSource
+  sourceKey: string
 }) {
   return (
     <div className="report-parameters">
-      {periods.map((period) => (
-        <Period
-          key={period.id}
-          period={period}
-          applied={applied[period.id]}
-          onApply={(range) => onApply(period.id, range)}
-        />
-      ))}
+      {parameters.map((parameter) => {
+        // What is set is shown in a control of its kind: what was set for another kind of parameter under the same ID is not.
+        const set = fits(parameter, applied[parameter.id]) ? applied[parameter.id] : undefined
+        return parameter.kind === 'selection' ? (
+          <ReportSelection
+            key={`selection ${parameter.id}`}
+            selection={parameter}
+            applied={set as SelectionKey[] | undefined}
+            onApply={(keys) => onApply(parameter.id, keys)}
+            source={source}
+            sourceKey={sourceKey}
+          />
+        ) : (
+          <Period
+            key={`period ${parameter.id}`}
+            period={parameter}
+            applied={set as DateRange | undefined}
+            onApply={(range) => onApply(parameter.id, range)}
+          />
+        )
+      })}
     </div>
   )
 }

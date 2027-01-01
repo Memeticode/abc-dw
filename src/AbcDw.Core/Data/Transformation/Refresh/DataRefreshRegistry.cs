@@ -29,6 +29,7 @@ internal static class DataRefreshRegistry
     public static readonly SqlObjectName CancelRequests = new(DataTransformationRegistry.Schema, "refresh_cancel_request");
     public static readonly SqlObjectName RunTypes = new(DataTransformationRegistry.Schema, "refresh_run_type");
     public static readonly SqlObjectName ExecutionLoads = new(DataTransformationRegistry.Schema, "refresh_execution_load");
+    public static readonly SqlObjectName EarlierValues = new(DataTransformationRegistry.Schema, "transformation_earlier_value");
 
     /// <summary>
     /// The name of the lock that a refresh run holds for itself while it runs, and that
@@ -67,6 +68,10 @@ internal static class DataRefreshRegistry
     private static readonly SqlColumnName Type = new("type");
     private static readonly SqlColumnName Load = new("load");
     private static readonly SqlColumnName ReloadReason = new("reload_reason");
+    private static readonly SqlColumnName Variable = new("variable");
+    private static readonly SqlColumnName Kind = new("kind");
+    private static readonly SqlColumnName Value = new("value");
+    private static readonly SqlColumnName ChangedAt = new("changed_at");
 
     /// <summary>The tables, each after the ones its foreign keys refer to. They come after the tables of the transformations.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -274,6 +279,71 @@ internal static class DataRefreshRegistry
             ],
         },
     ];
+
+    /// <summary>
+    /// The table that says which tables hold rows that were loaded with an earlier value of an
+    /// environment variable. It came later than the others and is asked for only by what has to
+    /// do with variables, so a database that was set up before it goes on refreshing as it did.
+    /// </summary>
+    public static IReadOnlyList<SqlTable> VariableTables { get; } =
+    [
+        // A row for a transformation and a variable its SQL names: the value the variable had
+        // when the transformation's table was last loaded whole, which is not the value it has
+        // now. There is none while the table holds what the present values produce: a reload
+        // takes the rows of its transformation away, and so does clearing its table.
+        new SqlTable
+        {
+            Name = EarlierValues,
+            Columns =
+            [
+                Text(TransformationId, DataTransformation.MaxIdLength),
+                Text(Variable, EnvironmentVariable.MaxNameLength),
+                Text(Kind, 20),
+                Text(Value, EnvironmentVariable.MaxValueLength),
+                new SqlColumn { Name = ChangedAt, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+            ],
+            KeyColumns = [TransformationId, Variable],
+            ForeignKeys =
+            [
+                new SqlForeignKey
+                {
+                    Name = "fk_transformation_earlier_value_transformation",
+                    Columns = [TransformationId],
+                    ReferencedTable = DataTransformationRegistry.Transformations,
+                    ReferencedColumns = [new SqlColumnName("id")],
+                },
+            ],
+        },
+    ];
+
+    /// <summary>The command that records that the table of a transformation holds rows loaded with an earlier value of a variable.</summary>
+    public static InsertRowsCommand MarkEarlierValue(DataTransformationEarlierValue earlier) => new(
+        EarlierValues,
+        [TransformationId, Variable, Kind, Value, ChangedAt],
+        [[earlier.TransformationId, earlier.Variable, earlier.Kind.ToString(), earlier.Value, earlier.ChangedAt]]);
+
+    /// <summary>
+    /// The command that removes what says the table of a transformation holds rows loaded with
+    /// earlier values, for a table that is loaded whole, cleared, or going. It does nothing
+    /// when nothing says so.
+    /// </summary>
+    public static DeleteRowsCommand DeleteEarlierValues(string transformationId) =>
+        new(EarlierValues) { Filters = OfTransformation(transformationId) };
+
+    /// <summary>The earlier value a row of the table records. A kind this version does not know is read as text.</summary>
+    public static DataTransformationEarlierValue ToEarlierValue(RegistryRow row) => new(
+        row.Text(TransformationId),
+        row.Text(Variable),
+        Enum.TryParse<EnvironmentVariableKind>(row.Text(Kind), out var kind) && Enum.IsDefined(kind)
+            ? kind
+            : EnvironmentVariableKind.Text,
+        (string?)row[Value] ?? "",
+        (DateTimeOffset)row[ChangedAt]!);
+
+    /// <summary>Whether the database has the table of earlier values, which one that was set up before it lacks.</summary>
+    public static Task<bool> KeepsEarlierValuesAsync(
+        ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
+        sql.QueryAsync(new ObjectExistsQuery(EarlierValues, SqlObjectKind.Table), context, cancellationToken);
 
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
         new() { Name = name, DataKind = SqlDataKind.String, MaxLength = maxLength, IsNullable = isNullable };

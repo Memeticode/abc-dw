@@ -668,7 +668,7 @@ public sealed class ReportApiTests(ApiFixture api) : ApiTests(api)
             dated, """{"period":{"from":"2026-03-02","through":"2026-03-06","field":"status","condition":"equals(status, \"hot\")"}}""",
             ("UnknownProperty", "$.values.period.field"), ("UnknownProperty", "$.values.period.condition"));
         await RefusedAsync(
-            dated, """{"restrictions":[{"id":"mine","entity":"call","condition":"equals(status, \"hot\")"}]}""", ("InvalidValue", "$.values.restrictions"));
+            dated, """{"restrictions":[{"id":"mine","entity":"call","condition":"equals(status, \"hot\")"}]}""", ("InvalidValue", "$.values.restrictions[0]"));
         foreach (var beside in new[] { "restrictions", "filters", "context" })
         {
             var request = Asked(dated, "overview", "summary", March(2, 6));

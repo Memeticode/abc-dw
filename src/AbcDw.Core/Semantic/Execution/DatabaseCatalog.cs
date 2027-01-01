@@ -22,6 +22,13 @@ namespace AbcDw.Semantic;
 /// It is read anew for each page, from the database as it is then. Nothing is kept from one
 /// page to the next.
 /// </para>
+/// <para>
+/// So it asks the database for no more than a page needs. Which of the mapped relations are
+/// registered is looked up once for each kind of thing a population is mapped to, and then
+/// each of them is asked after three times: for its columns, without their comments, for its
+/// keys, without its other constraints, and for whether the consumer can read it. Nothing is
+/// asked of a relation no population is mapped to, however many the database holds.
+/// </para>
 /// </remarks>
 internal static class DatabaseCatalog
 {
@@ -35,20 +42,19 @@ internal static class DatabaseCatalog
             return new() { Relations = [] };
         }
 
-        var readable = (await new DataTransformationController(sql).GetReadableAsync(context, cancellationToken))
-            .Select(each => each.Dependency)
-            .ToLookup(dependency => dependency.Relation);
+        var readable = (await new DataTransformationController(sql).GetReadableAsync(mapped, context, cancellationToken))
+            .ToDictionary(dependency => dependency.Relation);
         IReadOnlyList<SqlLinkKindState>? linkKinds = null;
         var relations = new List<CatalogRelation>();
         foreach (var relation in mapped)
         {
-            if (readable[relation].FirstOrDefault() is not { } dependency
-                || await sql.QueryAsync(new GetRelationColumnsQuery(relation), context, cancellationToken) is not { } columns)
+            if (!readable.TryGetValue(relation, out var dependency)
+                || await sql.QueryAsync(new GetRelationColumnsQuery(relation) { WithComments = false }, context, cancellationToken) is not { } columns)
             {
                 continue;
             }
 
-            var constraints = await sql.QueryAsync(new GetRelationConstraintsQuery(relation), context, cancellationToken) ?? [];
+            var constraints = await sql.QueryAsync(new GetRelationConstraintsQuery(relation) { KeysOnly = true }, context, cancellationToken) ?? [];
             relations.Add(new()
             {
                 Name = relation,
@@ -66,6 +72,7 @@ internal static class DatabaseCatalog
                         column.Name, column.Column!.DataKind, column.Column.IsNullable, column.IsFixedWidth, column.ComparesExactly)
                     {
                         Scale = column.Column.DataKind is SqlDataKind.Decimal ? column.Column.Scale : null,
+                        Collation = column.Collation,
                     })
                     .ToArray(),
                 Keys = constraints

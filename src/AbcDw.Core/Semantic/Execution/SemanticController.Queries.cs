@@ -42,6 +42,38 @@ public sealed partial class SemanticController
         ExecuteAsync(query, layer: null, without: null, context, request, caller, cancellationToken);
 
     /// <summary>
+    /// Reads one page as <see cref="ExecuteAsync(SemanticQuery, QueryContext?, QueryPageRequest, SqlContext?, CancellationToken)"/>
+    /// does, from definitions and mappings that whoever asks has just read, so that they are
+    /// not read a second time for the same request: what is asked under is often worked out
+    /// from them first.
+    /// </summary>
+    /// <param name="layer">The definitions and the mappings, as <see cref="GetAsync"/> gave them for this request.</param>
+    /// <param name="query">What is asked.</param>
+    /// <param name="context">The restrictions the application requires for whoever asks, and the filters that person has set.</param>
+    /// <param name="request">Which node, under which rows, and which page of it.</param>
+    /// <param name="caller">Who asked, for what records it. It gives no leave to read.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The page, or a page that says why it was not read.</returns>
+    /// <remarks>
+    /// The layer is for one request and is kept for no other. The database is looked at anew
+    /// as for any page: its columns, its keys, and what the consumer may read are as they are
+    /// when the page is read.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The offset or the limit of the request is out of range.</exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record what a query may read are missing.</exception>
+    public Task<QueryPage> ExecuteAsync(
+        SemanticLayer layer,
+        SemanticQuery query,
+        QueryContext? context,
+        QueryPageRequest request,
+        SqlContext? caller = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        return ExecuteAsync(query, layer, without: null, context, request, caller, cancellationToken);
+    }
+
+    /// <summary>
     /// Reads one page of a list of members that AbcDw wrote the query of: the list as it can
     /// be read, in one go. A field of the list that cannot be found in the data is left out,
     /// and the page says which and why. Everything else is as <see cref="ExecuteAsync(SemanticQuery, QueryContext?, QueryPageRequest, SqlContext?, CancellationToken)"/>
@@ -315,8 +347,8 @@ public sealed partial class SemanticController
         {
             return Refused(
                 QueryPageFailureCode.StaleRequest,
-                "The definitions, the columns, or the restrictions and filters have changed since the rows this page is asked " +
-                "under were read. Read the pages above it again.");
+                "The definitions, the columns, or what narrows the query from outside has changed since the rows this page is " +
+                "asked under were read. Read the pages above it again.");
         }
 
         if (Find(plan.Root, request.Node) is not { } node)
@@ -349,15 +381,25 @@ public sealed partial class SemanticController
 
     /// <summary>
     /// A mark of what a plan was made from and the context it was asked under: another text
-    /// for another state of any definition, mapping, or column the query reads, or for other
-    /// restrictions or filters. It tells states apart and says nothing of what either holds.
+    /// for another state of any definition, mapping, or column the query reads, or that what
+    /// narrows it reads, for other restrictions or filters, and for other path filters:
+    /// another selection, another way, or another answer to whether a match is needed. It
+    /// tells states apart and says nothing of what either holds.
     /// </summary>
+    /// <remarks>
+    /// Each thing is written with its length before it, so that no two contexts come to the
+    /// same text: what one condition states cannot be read as the start of the next thing.
+    /// </remarks>
     private static string VersionOf(QueryPlan plan, QueryContext? context)
     {
-        var parts = plan.Dependencies.Select(part => $"{part.Kind} {part.Id} {part.Signature}")
-            .Concat((context?.Restrictions ?? []).Select(each => $"restriction {each.Id} {each.Entity} {ExpressionText.Write(each.Condition)}"))
-            .Concat((context?.Filters ?? []).Select(each => $"filter {each.Id} {each.Entity} {ExpressionText.Write(each.Condition)}"));
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", parts)));
+        static string Told(params string[] said) => string.Concat(said.Select(each => $"{each.Length}:{each}"));
+
+        var parts = plan.Dependencies.Select(part => Told(part.Kind, part.Id, part.Signature))
+            .Concat((context?.Restrictions ?? []).Select(each => Told("restriction", each.Id, each.Entity, ExpressionText.Write(each.Condition))))
+            .Concat((context?.Filters ?? []).Select(each => Told("filter", each.Id, each.Entity, ExpressionText.Write(each.Condition))))
+            .Concat((context?.PathFilters ?? []).Select(each => Told(
+                "pathFilter", each.Id, each.RequireMatch ? "match" : "no match", Told([.. each.Through]), ExpressionText.Write(each.Condition))));
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Concat(parts)));
         return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
     }
 

@@ -17,6 +17,14 @@ public sealed class QueryDescription
     /// <summary>Everything that was found wrong with the query. None when it is described.</summary>
     public IReadOnlyList<QueryError> Errors { get; init; } = [];
 
+    /// <summary>
+    /// The path filters of the context as they were found in the model, in the order the
+    /// context has them: for each, the fields it is followed by and the entity its condition
+    /// is about. None when the context has none, or the query is wrong. Where each applies
+    /// is said by the nodes, as <see cref="QueryNodeDescription.Paths"/>.
+    /// </summary>
+    public IReadOnlyList<QueryPathDescription> PathFilters { get; init; } = [];
+
     /// <summary>Whether the query was described.</summary>
     public bool IsValid => Errors.Count == 0;
 }
@@ -56,6 +64,20 @@ public sealed class QueryNodeDescription
 
     /// <summary>The members the rows are made from, before the node tells them apart by its segments.</summary>
     public required QueryMembers Members { get; init; }
+
+    /// <summary>
+    /// The path filters of the context that apply to what a member of the node leads to, or
+    /// to the member itself, each with the fields that are still to be followed from it. A
+    /// field of a member that reads a collection reads it as these narrow it, and a child
+    /// that follows a field opens into what they leave of it. None where nothing applies.
+    /// </summary>
+    public IReadOnlyList<QueryPathAt> Paths { get; init; } = [];
+
+    /// <summary>
+    /// The same as <see cref="Paths"/>, with each filter as it was found in the model: what
+    /// finds the query in the data follows it from here, and decides nothing again.
+    /// </summary>
+    internal QueryPaths PathsFound { get; init; } = QueryPaths.None;
 
     /// <summary>The columns, in the order they were asked for: segments, then attributes, then calculations, or the fields of a member.</summary>
     public required IReadOnlyList<QueryColumn> Columns { get; init; }
@@ -195,8 +217,9 @@ public sealed class QueryMeasureDescription
 /// </summary>
 /// <remarks>
 /// The members are the entities the field leads to: all that lead back to the member, or
-/// those of them the expression of the field takes. Nothing else narrows them: not the
-/// filter of the node, and not what narrows the query from outside, all of which say which
+/// those of them the expression of the field takes, and of those what the path filters of
+/// the context that go through the field leave. Nothing else narrows them: not the filter
+/// of the node, and not a restriction or a filter of the context, all of which say which
 /// members the node has rows for.
 /// </remarks>
 public sealed class QueryRelatedDescription
@@ -240,6 +263,20 @@ public sealed class QueryMembers
     public IReadOnlyList<string> Filters { get; init; } = [];
 
     /// <summary>
+    /// The IDs of the path filters of the context whose condition they meet: those whose
+    /// path ends at these members.
+    /// </summary>
+    public IReadOnlyList<string> PathFilters { get; init; } = [];
+
+    /// <summary>
+    /// The collections each of them leads to at least one member of, after everything that
+    /// narrows the collection. For what a row leads to, every collection a path filter goes
+    /// on through: an order with no line left is none of them. For the members the root
+    /// starts from, the collections a path filter that asks for a match starts with.
+    /// </summary>
+    public IReadOnlyList<QueryMatch> Matches { get; init; } = [];
+
+    /// <summary>
     /// The rows they are within, from the outermost in: for each, the members are those
     /// under that row's value of each segment, or the one member that row is.
     /// </summary>
@@ -259,6 +296,8 @@ public sealed class QueryMembers
             Start = Start,
             Context = Context,
             Filters = filters ?? Filters,
+            PathFilters = PathFilters,
+            Matches = Matches,
             Within = within ?? Within,
         };
 }
@@ -273,3 +312,48 @@ public sealed record QueryStart(string Node, string Through);
 /// <param name="Segments">The IDs of the segments whose values of that row the members have. None when the row is one member.</param>
 /// <param name="IsMember">Whether the row is one member, which the members then are.</param>
 public sealed record QueryWithin(string Node, IReadOnlyList<string> Segments, bool IsMember);
+
+/// <summary>
+/// A collection that members lead to at least one member of: they are those that have one
+/// left, once everything that narrows the collection is applied.
+/// </summary>
+/// <param name="Through">The ID of the field of their entity that leads to the collection.</param>
+/// <param name="Filters">
+/// The IDs of the path filters of the context that narrow the collection, by a condition on
+/// its members or on what those lead to in turn, in the order the context has them: those
+/// that name the field, and those that name a field it is worked out from.
+/// </param>
+public sealed record QueryMatch(string Through, IReadOnlyList<string> Filters);
+
+/// <summary>A path filter of the context as the model has it.</summary>
+/// <param name="Id">The ID of the filter.</param>
+/// <param name="Through">The fields it is followed by, in order, each with where it is declared and where it leads.</param>
+/// <param name="Entity">The ID of the entity its condition is about: one member of the collection the last field leads to.</param>
+/// <param name="RequireMatch">Whether an entity of the root is a member of the query only when the first collection has a member left.</param>
+public sealed record QueryPathDescription(string Id, IReadOnlyList<QueryPathStep> Through, string Entity, bool RequireMatch);
+
+/// <summary>One field a path filter is followed by.</summary>
+/// <param name="Field">The ID of the field.</param>
+/// <param name="Of">The ID of the entity that has it.</param>
+/// <param name="LeadsTo">The ID of the entity it leads to many of.</param>
+/// <param name="StartsFrom">
+/// The IDs of the fields of the same entity it is worked out from, the nearest first: the
+/// field its expression starts from, and those that one is worked out from in turn. None for
+/// a field that leads back by a relation field. What narrows any of them narrows the field.
+/// </param>
+public sealed record QueryPathStep(string Field, string Of, string LeadsTo, IReadOnlyList<string> StartsFrom);
+
+/// <summary>A path filter of the context as it stands at one node.</summary>
+/// <param name="Filter">The ID of the filter.</param>
+/// <param name="Remaining">
+/// The IDs of the fields that are still to be followed from a member of the node, in order.
+/// None where the path ends at the node: its condition is then about the members themselves.
+/// </param>
+/// <param name="InheritedFrom">
+/// The ID of the field the path names, where the node was reached through a field that an
+/// expression works out from that one: the open orders of a customer are narrowed by what is
+/// said of its orders. Null where the node was reached through the field the path names, and
+/// at the root.
+/// </param>
+public sealed record QueryPathAt(string Filter, IReadOnlyList<string> Remaining, string? InheritedFrom);
+

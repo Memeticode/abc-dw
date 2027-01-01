@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { APIRequestContext, Page } from '@playwright/test'
@@ -189,7 +189,7 @@ test('a directory is connected to, and a source of its files is made in one go, 
   await expect(page.locator('.database-list').getByRole('link', { name: 'orders' })).toBeVisible()
 })
 
-test('a changed file is said to have changed, a failed load copies nothing, and another kind of file is a source of its own', async ({
+test('a changed file is said to have changed, a file that cannot be read is rejected while the others load, and another kind of file is a source of its own', async ({
   page,
   request,
 }) => {
@@ -214,22 +214,39 @@ test('a changed file is said to have changed, a failed load copies nothing, and 
   await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('New')
   await expect(page.getByText('The next incremental load copies 1 new file and 1 changed file.')).toBeVisible()
 
+  // The files the load would copy are checked first: each is read whole, and what is wrong with one is listed.
+  await page.getByRole('button', { name: 'Check files' }).click()
+  await expect(
+    page.getByText('Checked 2 files, and 1 file has problems, listed under the files.', { exact: false }),
+  ).toBeVisible()
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_01.csv' })).toContainText('1 problem')
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('No problems')
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('1 row')
+  const problems = page.getByRole('table', { name: 'Problems of orders_01.csv' })
+  await expect(problems.getByRole('row').nth(1)).toContainText('2')
+  await expect(problems.getByRole('row').nth(1)).toContainText("Column 'Amount':")
+
   await page.getByRole('button', { name: 'Load…' }).click()
   const loading = page.getByRole('dialog', { name: 'Load orders' })
   await loading.getByRole('button', { name: 'Load', exact: true }).click()
-  await expect(loading.getByText('Load 2 failed, and copied nothing.')).toBeVisible()
+  await expect(loading.getByText('Load 2 is incomplete.')).toBeVisible()
+  await expect(loading.getByText('Copied 1 file, which added 1 row. Rejected 1 file.')).toBeVisible()
   await expect(loading.getByText(/Line 2 of file orders_01\.csv was refused\. Column 'Amount':/)).toBeVisible()
   await loading.getByRole('button', { name: 'Done' }).click()
 
-  // Nothing was copied: the files are as they were to the source, and the load is in the list as one that failed.
-  await expect(page.locator('.freshness')).toContainText('The latest load failed')
-  await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('New')
+  // The new file was copied. The changed one was rejected: it is still changed, says which load rejected it,
+  // and the source holds of it what it held before. The load is in the list as one that is incomplete.
+  await expect(page.locator('.freshness')).toContainText('The latest load rejected 1 file')
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_02.csv' })).toContainText('Loaded')
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_01.csv' })).toContainText('Changed')
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_01.csv' })).toContainText('Rejected by load 2')
+  await expect(page.getByText(/orders_01\.csv was rejected by load 2\. Line 2 of file orders_01\.csv was refused\./)).toBeVisible()
   const loads = page.getByRole('table', { name: 'Loads of the source' })
-  await expect(loads.getByRole('row').nth(1)).toContainText('Failed')
+  await expect(loads.getByRole('row').nth(1)).toContainText('Incomplete')
   await expect(loads.getByRole('row').nth(1)).toContainText('Line 2 of file orders_01.csv was refused.')
   await page.getByRole('navigation', { name: 'Views of the source' }).getByRole('link', { name: 'Rows' }).click()
   await expect(page.getByRole('cell', { name: 'acme' })).toBeVisible()
-  await expect(page.getByRole('cell', { name: 'globex' })).toHaveCount(0)
+  await expect(page.getByRole('cell', { name: 'globex' })).toBeVisible()
 
   // The other files of the directory are another kind, and are offered as a source of their own. A file is
   // read by one source, so a pattern that takes the orders too is not let through.
@@ -271,6 +288,126 @@ test('a changed file is said to have changed, a failed load copies nothing, and 
   await expect(page).not.toHaveURL(/\/sources\/returns/)
   await expect(tree(page).getByRole('link', { name: 'returns', exact: true })).toHaveCount(0)
   await expect(tree(page).getByRole('link', { name: 'orders', exact: true })).toBeVisible()
+})
+
+test('a source is given folders, and a load moves the files it copied and those it rejected to them', async ({ page, request }) => {
+  test.slow()
+  const { share, exports } = createShare()
+  mkdirSync(path.join(share, 'archive'))
+  mkdirSync(path.join(share, 'rejected'))
+
+  // The files were written a while ago: a source with a folder leaves one that was just written for the next load.
+  const aWhileAgo = new Date(Date.now() - 10 * 60 * 1000)
+  const arrived = (name: string, text: string) => {
+    writeFileSync(path.join(exports, name), text)
+    utimesSync(path.join(exports, name), aWhileAgo, aWhileAgo)
+  }
+  arrived('orders_01.csv', `${header}1,acme,10.5,2026-01-02\n`)
+  arrived('orders_02.csv', `${header}2,globex,twenty,2026-01-03\n`)
+  await createOrders(request, share)
+
+  // The folders are set on the Definition tab, where how the files are read is said, once the change is confirmed.
+  await page.goto('/data-sources/sources/orders')
+  await expect(page.getByText('Stays where it arrived')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Change folders…' }).click()
+  const asking = page.getByRole('dialog', { name: 'Folders of orders' })
+  await asking.getByLabel('Archive folder').fill('archive')
+  await asking.getByLabel('Rejected folder').fill('exports')
+  await asking.getByRole('button', { name: 'Review' }).click()
+  const changing = page.getByRole('dialog', { name: 'Change the folders of orders' })
+
+  // A folder that is where the files arrive is refused, and the form is still there to be put right.
+  await expect(changing.getByText('The rejected folder is the directory the files arrive in.', { exact: false })).toBeVisible()
+  await changing.getByRole('button', { name: 'Cancel' }).click()
+  await asking.getByLabel('Rejected folder').fill('rejected')
+  await asking.getByRole('button', { name: 'Review' }).click()
+  await expect(changing.getByText('is moved to archive', { exact: false })).toBeVisible()
+  await changing.getByRole('button', { name: 'Change folders' }).click()
+  await expect(changing).toBeHidden()
+  await expect(asking).toBeHidden()
+  await expect(page.getByText('Is moved to archive')).toBeVisible()
+  await expect(page.getByText('Is moved to rejected')).toBeVisible()
+
+  // A load copies the file that reads and rejects the other, and neither is left where it arrived.
+  await page.getByRole('navigation', { name: 'Views of the source' }).getByRole('link', { name: 'Files' }).click()
+  await page.getByRole('button', { name: 'Load…' }).click()
+  const loading = page.getByRole('dialog', { name: 'Load orders' })
+  await loading.getByRole('button', { name: 'Load', exact: true }).click()
+  await expect(loading.getByText('Load 1 is incomplete.')).toBeVisible()
+  await expect(loading.getByText('is now in rejected', { exact: false })).toBeVisible()
+  await loading.getByRole('button', { name: 'Done' }).click()
+  expect(readdirSync(exports)).toEqual([])
+  expect(readdirSync(path.join(share, 'archive'))).toEqual([expect.stringMatching(/^orders_01\.archived\.\d{8}-\d{6}\.csv$/)])
+  // Beside the rejected file is a note of what is wrong with it.
+  expect(readdirSync(path.join(share, 'rejected')).sort()).toEqual([
+    expect.stringMatching(/^orders_02\.rejected\.\d{8}-\d{6}\.csv$/),
+    expect.stringMatching(/^orders_02\.rejected\.\d{8}-\d{6}\.csv\.problems\.txt$/),
+  ])
+
+  // The file that was copied is listed with where it is now. The one that was rejected is no file of the source's directory any more.
+  const listed = page.getByRole('table', { name: 'Files of the source' })
+  await expect(listed.getByRole('row')).toHaveCount(2)
+  await expect(listed.getByRole('row').nth(1)).toContainText('orders_01.csv')
+  await expect(listed.getByRole('row').nth(1)).toContainText(/now archive\/orders_01\.archived\.\d{8}-\d{6}\.csv/)
+  await expect(listed.getByRole('row').nth(1)).toContainText('Loaded')
+
+  // A file that arrives now is left for the load after, since it may still be being written.
+  writeFileSync(path.join(exports, 'orders_03.csv'), `${header}3,initech,30,2026-01-04\n`)
+  await page.reload()
+  await expect(listed.getByRole('row').filter({ hasText: 'orders_03.csv' })).toContainText('Arriving')
+  await expect(page.getByText('1 file was written in the last minute and is left for the load after.', { exact: false })).toBeVisible()
+})
+
+test('a source whose directory names an environment variable reads the directory its value gives, and the variable says so', async ({
+  page,
+  request,
+}) => {
+  const { share, exports } = createShare()
+  mkdirSync(path.join(share, 'later'))
+  writeFileSync(path.join(exports, 'orders_01.csv'), `${header}1,acme,10.5,2026-01-02\n`)
+  writeFileSync(path.join(share, 'later', 'orders_02.csv'), `${header}2,globex,20,2026-01-03\n`)
+  const set = async (value: string) => {
+    const answer = await request.put('/api/administration/environment/variables/landing', { data: { kind: 'Text', value } })
+    expect(answer.status(), await answer.text()).toBe(200)
+  }
+  await set('exports')
+  await created(request, '/api/directory-connections', { id: 'finance_share', path: share })
+  await created(request, '/api/data-sources', {
+    id: 'orders',
+    connectionId: 'finance_share',
+    directory: '{env:landing}',
+    files: {
+      pattern: 'orders_*.csv',
+      columns: [
+        { name: 'order_id', dataKind: 'Int64', isNullable: false, header: 'Order ID' },
+        { name: 'customer', dataKind: 'String', header: 'Customer' },
+        { name: 'amount', dataKind: 'Decimal', header: 'Amount' },
+      ],
+    },
+  })
+
+  // The source says its directory as it is written, and what that is now.
+  await page.goto('/data-sources/sources/orders')
+  const arriving = page.locator('dl.values div').filter({ hasText: 'Arrive in' })
+  await expect(arriving).toContainText('{env:landing}')
+  await expect(arriving).toContainText('now exports')
+  await page.getByRole('navigation', { name: 'Views of the source' }).getByRole('link', { name: 'Files' }).click()
+  const listed = page.getByRole('table', { name: 'Files of the source' })
+  await expect(listed.getByRole('row').nth(1)).toContainText('orders_01.csv')
+
+  // The variable says that the source names it, with a way to it, and cannot be removed while it does.
+  await page.goto('/administration/environment')
+  const variables = page.getByRole('table', { name: 'Environment variables', exact: true })
+  const row = variables.getByRole('row').filter({ hasText: 'landing' })
+  await expect(row).toContainText('A directory of orders')
+  await expect(row.getByRole('button', { name: 'Remove variable landing' })).toBeDisabled()
+  await expect(row.getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/data-sources/sources/orders')
+
+  // Given another value, the source reads the other directory.
+  await set('later')
+  await page.goto('/data-sources/sources/orders?tab=files')
+  await expect(listed.getByRole('row').nth(1)).toContainText('orders_02.csv')
+  await expect(listed.getByRole('row')).toHaveCount(2)
 })
 
 test.describe('where the host limits which directories can be connected to', () => {

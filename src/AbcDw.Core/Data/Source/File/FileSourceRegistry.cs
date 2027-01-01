@@ -20,6 +20,9 @@ internal static class FileSourceRegistry
     public static readonly SqlObjectName FileSourceColumns = new(DataSourceRegistry.Schema, "file_dataset_column");
     public static readonly SqlObjectName Files = new(DataSourceRegistry.Schema, "dataset_file");
     public static readonly SqlObjectName Loads = new(DataSourceRegistry.Schema, "dataset_load");
+    public static readonly SqlObjectName RejectedFiles = new(DataSourceRegistry.Schema, "dataset_rejected_file");
+    public static readonly SqlObjectName Folders = new(DataSourceRegistry.Schema, "file_dataset_folder");
+    public static readonly SqlObjectName ArchivedFiles = new(DataSourceRegistry.Schema, "dataset_archived_file");
 
     private static readonly SqlColumnName Id = new("id");
     private static readonly SqlColumnName Path = new("path");
@@ -53,6 +56,12 @@ internal static class FileSourceRegistry
     private static readonly SqlColumnName Error = new("error");
     private static readonly SqlColumnName StartedBy = new("started_by");
     private static readonly SqlColumnName Comment = new("comment");
+    private static readonly SqlColumnName Reason = new("reason");
+    private static readonly SqlColumnName ArchivePath = new("archive_path");
+    private static readonly SqlColumnName RejectedPath = new("rejected_path");
+    private static readonly SqlColumnName Directory = new("directory");
+    private static readonly SqlColumnName ArchivedName = new("archived_name");
+    private static readonly SqlColumnName ArchivedAt = new("archived_at");
 
     /// <summary>The tables, each after the ones its foreign keys refer to, which include tables of <see cref="DataSourceRegistry"/>.</summary>
     public static IReadOnlyList<SqlTable> Tables { get; } =
@@ -188,6 +197,74 @@ internal static class FileSourceRegistry
         },
     ];
 
+    /// <summary>
+    /// The table of the files that loads rejected, which came after the others. A database
+    /// that was set up before it lacks it until it is set up again: until then no rejection is
+    /// known there, and a load asks for the set-up.
+    /// </summary>
+    public static IReadOnlyList<SqlTable> RejectionTables { get; } =
+    [
+        // The files a load rejected, each as it was then, with why.
+        new SqlTable
+        {
+            Name = RejectedFiles,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                Text(DatasetId, SourceDataset.MaxIdLength),
+                new SqlColumn { Name = Load, DataKind = SqlDataKind.Int32, IsNullable = false },
+                Text(Name, FileSource.MaxFileNameLength),
+                new SqlColumn { Name = Size, DataKind = SqlDataKind.Int64, IsNullable = false },
+                Moment(ModifiedAt),
+                Text(Reason, DatasetLoad.MaxErrorLength),
+            ],
+            KeyColumns = [SourceId, DatasetId, Load, Name],
+            ForeignKeys = [ToDataset("fk_dataset_rejected_file_dataset")],
+        },
+    ];
+
+    /// <summary>
+    /// The tables of where files are moved to, which came after the others. A database that
+    /// was set up before them lacks them until it is set up again: until then no source there
+    /// has a folder, and giving one a folder asks for the set-up.
+    /// </summary>
+    public static IReadOnlyList<SqlTable> FolderTables { get; } =
+    [
+        // Where the files of a dataset are moved once a load has dealt with them.
+        new SqlTable
+        {
+            Name = Folders,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                Text(DatasetId, SourceDataset.MaxIdLength),
+                Text(ArchivePath, AllowedDirectories.MaxRelativeLength, isNullable: true),
+                Text(RejectedPath, AllowedDirectories.MaxRelativeLength, isNullable: true),
+            ],
+            KeyColumns = [SourceId, DatasetId],
+            ForeignKeys = [ToDataset("fk_file_dataset_folder_dataset")],
+        },
+
+        // Where the file a dataset's rows were copied from is now, once it was moved: the
+        // latest copy of each name. An earlier copy of the same name stays where it was moved
+        // to, and is no longer told of here.
+        new SqlTable
+        {
+            Name = ArchivedFiles,
+            Columns =
+            [
+                Text(SourceId, DataSource.MaxIdLength),
+                Text(DatasetId, SourceDataset.MaxIdLength),
+                Text(Name, FileSource.MaxFileNameLength),
+                Text(Directory, AllowedDirectories.MaxRelativeLength),
+                Text(ArchivedName, FileSource.MaxFileNameLength + 40),
+                Moment(ArchivedAt),
+            ],
+            KeyColumns = [SourceId, DatasetId, Name],
+            ForeignKeys = [ToDataset("fk_dataset_archived_file_dataset")],
+        },
+    ];
+
     private static SqlColumn Text(SqlColumnName name, int maxLength, bool isNullable = false) =>
         new() { Name = name, DataKind = SqlDataKind.String, MaxLength = maxLength, IsNullable = isNullable };
 
@@ -317,8 +394,19 @@ internal static class FileSourceRegistry
     /// The commands that remove what is recorded of the files of a dataset: its loads, the
     /// files they copied, where its columns are found, and how its files are read.
     /// </summary>
-    public static IEnumerable<ISqlCommand> DeleteDataset(string sourceId, string id)
+    public static IEnumerable<ISqlCommand> DeleteDataset(string sourceId, string id, bool keepsRejectedFiles, bool keepsFolders)
     {
+        if (keepsRejectedFiles)
+        {
+            yield return new DeleteRowsCommand(RejectedFiles) { Filters = DatasetIs(sourceId, id) };
+        }
+
+        if (keepsFolders)
+        {
+            yield return new DeleteRowsCommand(ArchivedFiles) { Filters = DatasetIs(sourceId, id) };
+            yield return new DeleteRowsCommand(Folders) { Filters = DatasetIs(sourceId, id) };
+        }
+
         yield return new DeleteRowsCommand(Loads) { Filters = DatasetIs(sourceId, id) };
         yield return new DeleteRowsCommand(Files) { Filters = DatasetIs(sourceId, id) };
         yield return new DeleteRowsCommand(FileSourceColumns) { Filters = DatasetIs(sourceId, id) };
@@ -342,7 +430,8 @@ internal static class FileSourceRegistry
     /// <param name="row">The row of the file dataset table.</param>
     /// <param name="found">Its rows of the file dataset column table.</param>
     /// <param name="dataset">The table of the source, as the dataset it was recorded as.</param>
-    public static FileSource ToFileSource(RegistryRow row, IEnumerable<RegistryRow> found, SourceDataset dataset)
+    public static FileSource ToFileSource(
+        RegistryRow row, IEnumerable<RegistryRow> found, SourceDataset dataset, FileSourceFolders? folders = null)
     {
         var places = found.ToDictionary(column => column.Text(ColumnName));
         return new FileSource
@@ -352,6 +441,7 @@ internal static class FileSourceRegistry
             Delimiter = row.Text(Delimiter)[0],
             Quote = ((string?)row[Quote])?[0],
             HasHeader = (bool)row[HasHeader]!,
+            Folders = folders ?? FileSourceFolders.None,
             Columns = dataset.Columns
                 .Where(column => !FileSource.IsOwnColumn(column.Name))
                 .Select(column => places.TryGetValue(column.Name.Name, out var place)
@@ -433,6 +523,118 @@ internal static class FileSourceRegistry
 
     /// <summary>The order the loads of a dataset are read in: the latest first.</summary>
     public static SqlSort[] LatestFirst { get; } = [new(Number, Descending: true)];
+
+    /// <summary>Says of a load that did not fail what could not be done once it was kept, such as moving a file.</summary>
+    public static UpdateRowsCommand SetError(DatasetLoad load, string error) => new(Loads, [new SqlColumnValue(Error, error)])
+    {
+        Filters = [.. DatasetIs(load.SourceId, load.DatasetId), new SqlFilter(Number, SqlFilterOperator.Equal, load.Number)],
+        ExpectedRowCount = 1,
+    };
+
+    // Rejected files
+
+    /// <summary>Whether the database has the table that records rejected files, which one set up before it was kept lacks.</summary>
+    public static Task<bool> KeepsRejectedFilesAsync(ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
+        sql.QueryAsync(new ObjectExistsQuery(RejectedFiles, SqlObjectKind.Table), context, cancellationToken);
+
+    public static IEnumerable<ISqlCommand> InsertRejected(string sourceId, string datasetId, int load, IReadOnlyList<RejectedFile> files)
+    {
+        var rows = files
+            .Select(file => (IReadOnlyList<object?>)
+            [
+                sourceId,
+                datasetId,
+                load,
+                file.Name,
+                file.Size,
+                file.ModifiedAt,
+                file.Reason.Length > DatasetLoad.MaxErrorLength ? file.Reason[..DatasetLoad.MaxErrorLength] : file.Reason,
+            ])
+            .ToArray();
+        foreach (var chunk in rows.Chunk(InsertRowsCommand.MaxRows))
+        {
+            yield return new InsertRowsCommand(RejectedFiles, [SourceId, DatasetId, Load, Name, Size, ModifiedAt, Reason], chunk);
+        }
+    }
+
+    // Folders, and the files that were moved to the archive
+
+    /// <summary>Whether the database has the tables of where files are moved to, which one set up before them lacks.</summary>
+    public static Task<bool> KeepsFoldersAsync(ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
+        sql.QueryAsync(new ObjectExistsQuery(ArchivedFiles, SqlObjectKind.Table), context, cancellationToken);
+
+    public static Task RequireFoldersAsync(ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken) =>
+        AbcDwDatabase.RequireTablesAsync(sql, FolderTables.Select(table => table.Name), context, cancellationToken);
+
+    /// <summary>Records the folders of a source in place of those it had. A source without a folder has no row.</summary>
+    public static IEnumerable<ISqlCommand> SetFolders(string sourceId, FileSourceFolders folders)
+    {
+        yield return new DeleteRowsCommand(Folders) { Filters = DatasetIs(sourceId, sourceId) };
+        if (folders.Any)
+        {
+            yield return InsertFolders(sourceId, folders);
+        }
+    }
+
+    public static InsertRowsCommand InsertFolders(string sourceId, FileSourceFolders folders) => new(
+        Folders, [SourceId, DatasetId, ArchivePath, RejectedPath], [[sourceId, sourceId, folders.Archive, folders.Rejected]]);
+
+    /// <summary>
+    /// The paths that data sources of files have written with an environment variable in them:
+    /// the directory of each such source, and its folders, by the source's ID in order. None
+    /// where the database keeps no sources of files.
+    /// </summary>
+    public static async Task<IReadOnlyList<(string SourceId, string Path)>> PathsWithVariablesAsync(
+        ISqlDbController sql, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var paths = new List<(string SourceId, string Path)>();
+        if (await sql.QueryAsync(new ObjectExistsQuery(SourceDirectories, SqlObjectKind.Table), context, cancellationToken))
+        {
+            paths.AddRange(
+                (await RegistryRow.ReadAllAsync(sql, SourceDirectories, [], [], context, cancellationToken))
+                .Select(row => (row.Text(SourceId), row.Text(Path))));
+        }
+
+        if (await KeepsFoldersAsync(sql, context, cancellationToken))
+        {
+            foreach (var (sourceId, folders) in (await RegistryRow.ReadAllAsync(sql, Folders, [], [], context, cancellationToken))
+                     .Select(ToFolders))
+            {
+                paths.AddRange(new[] { folders.Archive, folders.Rejected }.OfType<string>().Select(folder => (sourceId, folder)));
+            }
+        }
+
+        return paths
+            .Where(each => EnvironmentValues.AreNamedIn(each.Path))
+            .OrderBy(each => each.SourceId, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    public static (string SourceId, FileSourceFolders Folders) ToFolders(RegistryRow row) =>
+        (row.Text(SourceId), new FileSourceFolders((string?)row[ArchivePath], (string?)row[RejectedPath]));
+
+    /// <summary>Records where the file of a name is moved to, in place of where an earlier file of that name was.</summary>
+    public static IEnumerable<ISqlCommand> SetArchived(
+        string sourceId, string name, string directory, string archivedName, DateTimeOffset at)
+    {
+        yield return DeleteArchived(sourceId, name);
+        yield return new InsertRowsCommand(
+            ArchivedFiles,
+            [SourceId, DatasetId, Name, Directory, ArchivedName, ArchivedAt],
+            [[sourceId, sourceId, name, directory, archivedName, at]]);
+    }
+
+    public static DeleteRowsCommand DeleteArchived(string sourceId, string name) => new(ArchivedFiles)
+    {
+        Filters = [.. DatasetIs(sourceId, sourceId), Is(Name, name)],
+    };
+
+    public static (string Name, string Directory, string ArchivedName) ToArchived(RegistryRow row) =>
+        (row.Text(Name), row.Text(Directory), row.Text(ArchivedName));
+
+    public static (int Load, RejectedFile File) ToRejected(RegistryRow row) => (
+        (int)row[Load]!,
+        new RejectedFile(row.Text(Name), (long)row[Size]!, (DateTimeOffset)row[ModifiedAt]!, row.Text(Reason)));
 
     public static DatasetLoad ToLoad(RegistryRow row) => new(
         row.Text(SourceId),

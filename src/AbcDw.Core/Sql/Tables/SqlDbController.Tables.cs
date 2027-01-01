@@ -31,6 +31,11 @@ public abstract partial class SqlDbController
     /// For a column of text: whether the database itself compares it character for character,
     /// capitals and spaces at the end counting. False unless the engine says so.
     /// </param>
+    /// <param name="Collation">
+    /// For a column of text: what the database compares and orders it by, as the engine tells
+    /// one such rule from another. Null for any other column, where the engine does not say,
+    /// and for a rule that gives way to any other in a comparison.
+    /// </param>
     /// <remarks>
     /// Everything after <paramref name="IsNullable"/> is reported for the columns of tables
     /// only, and the three sizes for the columns of a query as well. Engines disagree on what
@@ -50,7 +55,8 @@ public abstract partial class SqlDbController
         string? ShownTypeName = null,
         string? WhyUnusable = null,
         IReadOnlyList<SqlColumnReading>? Readings = null,
-        bool ComparesExactly = false);
+        bool ComparesExactly = false,
+        string? Collation = null);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>

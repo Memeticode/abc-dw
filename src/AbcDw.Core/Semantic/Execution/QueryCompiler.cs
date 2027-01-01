@@ -16,6 +16,12 @@ namespace AbcDw.Semantic;
 /// semantic layer: no engine learns what a population or a node is.
 /// </para>
 /// <para>
+/// What a path filter of the context leaves of the members a row leads to is asked where
+/// those members are read, before anything is made of them. Where members need one of them
+/// left, the read of them is joined so that a row without one is left out: the groups hold a
+/// row exactly for what has one, so nothing is counted and nothing compared.
+/// </para>
+/// <para>
 /// A node below the root is read under rows above it, whose identities the request gives.
 /// Knowing such an identity gives no leave to read under it. The read requires the row above
 /// to be a row of its node for whoever asks, under every condition that node's members meet,
@@ -473,6 +479,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         return new(alias, column, found.DataKind, found.IsFixedWidth)
         {
             ComparesExactly = found.ComparesExactly,
+            Collation = found.Collation,
             IsNullable = isNullable || found.IsNullable,
             Scale = found.Scale,
         };
@@ -703,8 +710,16 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
             var conditions = new List<SqlReadExpression>();
             var used = new List<PlannedExpression>(worked);
+            var needed = new List<string>();
             foreach (var predicate in members.Predicates.Where(predicate => !metAlready.Contains($"{predicate.Origin} {predicate.Reference}")))
             {
+                // That a row leads to at least one member is asked by how the members are joined, where it can be.
+                if (Needed(predicate, node.Source.Related) is { } one)
+                {
+                    needed.Add(one);
+                    continue;
+                }
+
                 conditions.Add(Said(predicate.Condition));
                 used.Add(predicate.Condition);
             }
@@ -723,7 +738,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
 
             // What is worked out from the members of an entity a row leads to is set against that entity, which is joined
             // for it. Where the rows are ranked first, it is worked out where they are ranked, and joined there.
-            var related = RelatedIn(used, node.Source.Related);
+            var related = RelatedIn(used, node.Source.Related, needed);
             var joins = JoinsFor(among is null ? [.. used, .. related.Select(each => each.Input.Owner)] : used, node.Source.Joins);
             var relation = new SqlReadSource(node.Source.Relation, node.Source.Alias);
             if (among is not null)
@@ -767,7 +782,36 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 related = [];
             }
 
-            return new(relation, [.. joins.Select(Joined), .. related.Select(each => Joined(each.Input, each.Measures))], All(conditions));
+            return new(
+                relation,
+                [.. joins.Select(Joined), .. related.Select(each => Joined(each.Input, each.Measures, needed.Contains(each.Input.Alias)))],
+                All(conditions));
+        }
+
+        /// <summary>
+        /// The members a row has to lead to at least one of, where that is asked by joining
+        /// them and not by counting: the name the plan knows them by. A row has one exactly
+        /// when the members, taken together for each row, hold a group for it, as long as
+        /// what counts them takes none away that the read of them does not take away for
+        /// everything it works out. Null for any other condition, and for a count that takes
+        /// some of the members by a condition of its own, which is compared as it stands.
+        /// </summary>
+        /// <param name="among">What is worked out beside the rows of the source the condition is asked of.</param>
+        private static string? Needed(PlannedPredicate predicate, IReadOnlyList<PlannedRelated> among)
+        {
+            if (predicate is not
+                {
+                    Origin: PredicateOrigin.PathMatch,
+                    Condition: PlannedFunction { Function: "greater-than", Arguments: [PlannedRelatedValue { IsOfAnEntityLedTo: false } counted, PlannedConstant] },
+                }
+                || counted.Measure is not { Aggregate: "count", Argument: null }
+                || among.FirstOrDefault(each => each.Alias == counted.Input) is not { } members)
+            {
+                return null;
+            }
+
+            var byAll = TakenByAll(members.Measures.Select(each => each.Conditions));
+            return counted.Measure.Conditions.All(condition => byAll.Contains(condition.Reference)) ? members.Alias : null;
         }
 
         /// <summary>
@@ -776,8 +820,9 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         /// worked out from is not looked into: it is asked where the rows are ranked.
         /// </summary>
         /// <param name="among">What is worked out beside the rows of the source the expressions are of: the node's own, or that of members a row leads to.</param>
+        /// <param name="needed">The names of the members a row has to lead to at least one of: they are read whether or not anything is asked of them.</param>
         private static (PlannedRelated Input, PlannedRelatedMeasure[] Measures, PlannedRelatedValue[] Values)[] RelatedIn(
-            IEnumerable<PlannedExpression> used, IReadOnlyList<PlannedRelated> among)
+            IEnumerable<PlannedExpression> used, IReadOnlyList<PlannedRelated> among, IReadOnlyList<string>? needed = null)
         {
             var asked = new List<PlannedRelatedValue>();
             void Walk(PlannedExpression expression)
@@ -807,7 +852,7 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                     Input: input,
                     Measures: input.Measures.Where(measure => asked.Any(value => value.Input == input.Alias && ReferenceEquals(value.Measure, measure))).ToArray(),
                     Values: asked.Where(value => value.Input == input.Alias).ToArray()))
-                .Where(each => each.Measures.Length > 0)
+                .Where(each => each.Measures.Length > 0 || needed?.Contains(each.Input.Alias) == true)
                 .ToArray();
         }
 
@@ -834,23 +879,43 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
         /// to none at all: a count of zero, and nothing for anything else.
         /// </para>
         /// </remarks>
-        private SqlReadJoin Joined(PlannedRelated related, IReadOnlyList<PlannedRelatedMeasure> measures)
+        /// <param name="isNeeded">Whether a row has to lead to at least one of the members: a row that finds no group of them is then left out.</param>
+        private SqlReadJoin Joined(PlannedRelated related, IReadOnlyList<PlannedRelatedMeasure> measures, bool isNeeded = false)
         {
             compiler._relatedChecks.AddRange(related.KeyChecks);
+
+            // What the path filters of the context leave of the members is asked of them where they are read, before
+            // anything is made of them: the condition of each filter that ends at them, and for each collection a
+            // path goes on through, that a member has one left, which is asked by how that collection is joined.
+            var needed = new List<string>();
+            var left = new List<PlannedExpression>();
+            foreach (var condition in related.Conditions)
+            {
+                if (Needed(condition, related.Source.Related) is { } one)
+                {
+                    needed.Add(one);
+                }
+                else
+                {
+                    left.Add(condition.Condition);
+                }
+            }
+
             var byAll = TakenByAll(related.Measures.Select(each => each.Conditions));
-            var conditions = related.Measures
-                .Take(1)
-                .SelectMany(first => first.Conditions.Where(condition => byAll.Contains(condition.Reference)).Select(condition => condition.Condition))
+            var conditions = left
+                .Concat(related.Measures
+                    .Take(1)
+                    .SelectMany(first => first.Conditions.Where(condition => byAll.Contains(condition.Reference)).Select(condition => condition.Condition)))
                 .ToArray();
             var used = conditions
                 .Concat(measures.SelectMany(measure => measure.Conditions.Select(condition => condition.Condition).Append(measure.Argument)).OfType<PlannedExpression>())
                 .ToArray();
-            var deeper = RelatedIn(used, related.Source.Related);
+            var deeper = RelatedIn(used, related.Source.Related, needed);
             var rows = new SqlReadRows(
                 new(related.Source.Relation, related.Alias),
                 [
                     .. JoinsFor([.. used, .. deeper.Select(each => each.Input.Owner)], related.Source.Joins).Select(Joined),
-                    .. deeper.Select(each => Joined(each.Input, each.Measures)),
+                    .. deeper.Select(each => Joined(each.Input, each.Measures, needed.Contains(each.Input.Alias))),
                 ],
                 All(conditions.Select(Said).ToArray()));
             var back = (SqlReadColumn)Said(related.Back);
@@ -859,7 +924,10 @@ internal sealed class QueryCompiler(QueryPlan plan, BindingCatalog catalog)
                 {
                     Grouped = new(rows, [back], measures.Select(measure => Aggregate(related, measure)).ToArray()),
                 },
-                new SqlReadComparison(SqlReadComparisonOperator.Equal, back, Said(related.Owner)));
+                new SqlReadComparison(SqlReadComparisonOperator.Equal, back, Said(related.Owner)))
+            {
+                IsRequired = isNeeded,
+            };
         }
 
         /// <summary>The condition that a member is what a row of another entity leads to through one field.</summary>

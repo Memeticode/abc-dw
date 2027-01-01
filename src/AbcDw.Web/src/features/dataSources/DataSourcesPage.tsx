@@ -97,13 +97,9 @@ function DataSourcesHome() {
             description: 'A bucket of files, files that are uploaded here, and formats other than delimited text.',
           },
           {
-            title: 'Checking files before they are loaded',
+            title: 'Rules a file has to meet',
             description:
-              'A step that reads the files a load would take and says everything that is wrong with each, without loading, and rules of your own that a file has to meet.',
-          },
-          {
-            title: 'Where a file goes afterwards',
-            description: 'A directory a file is moved to once it is loaded, and one for a file that was refused.',
+              'Rules of your own that the rows of a file are held to before it is loaded, beside the check of how it is written.',
           },
           {
             title: 'Loads with a refresh',

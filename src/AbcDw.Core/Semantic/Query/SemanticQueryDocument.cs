@@ -82,12 +82,13 @@ public static class SemanticQueryDocument
         {
             using (document)
             {
-                if (reading.Said(document.RootElement, "$context", null, "A context", ["restrictions", "filters"]) is { } said)
+                if (reading.Said(document.RootElement, "$context", null, "A context", ["restrictions", "filters", "pathFilters"]) is { } said)
                 {
                     context = new()
                     {
                         Restrictions = reading.Conditions(said, "restrictions", "restriction"),
                         Filters = reading.Conditions(said, "filters", "filter"),
+                        PathFilters = reading.PathFilters(said),
                     };
                 }
             }
@@ -534,6 +535,67 @@ public static class SemanticQueryDocument
             return conditions;
         }
 
+        /// <summary>The path filters a context says: each with its ID, the fields it is followed by, its condition, and whether it asks for a match, which it does where it does not say.</summary>
+        public IReadOnlyList<QueryPathFilter> PathFilters(Dictionary<string, JsonElement> said)
+        {
+            const string label = "A path filter of the context";
+            var filters = new List<QueryPathFilter>();
+            foreach (var (item, at) in Items(said, "pathFilters", root, null, "A context"))
+            {
+                if (Said(item, at, null, label, ["id", "through", "condition", "requireMatch"]) is not { } filter)
+                {
+                    continue;
+                }
+
+                var id = Text(filter, "id", at, null, label, isRequired: true);
+                var through = new List<string>();
+                var isFollowed = true;
+                if (!filter.ContainsKey("through"))
+                {
+                    Fail(QueryErrorCode.MissingProperty, $"{at}.through", null, $"{label} does not say the fields it is followed by.");
+                    isFollowed = false;
+                }
+
+                foreach (var (step, stepAt) in Items(filter, "through", at, null, label))
+                {
+                    if (step.ValueKind is JsonValueKind.String)
+                    {
+                        through.Add(step.GetString()!);
+                    }
+                    else
+                    {
+                        Fail(QueryErrorCode.InvalidValue, stepAt, null, $"{label} names a field it is followed by as something that is no text.");
+                        isFollowed = false;
+                    }
+                }
+
+                var requires = true;
+                if (filter.TryGetValue("requireMatch", out var required))
+                {
+                    if (required.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        requires = required.GetBoolean();
+                    }
+                    else
+                    {
+                        Fail(QueryErrorCode.InvalidValue, $"{at}.requireMatch", null, $"{label} says whether it asks for a match as something that is neither true nor false.");
+                        isFollowed = false;
+                    }
+                }
+
+                if (!filter.ContainsKey("condition"))
+                {
+                    Fail(QueryErrorCode.MissingProperty, $"{at}.condition", null, $"{label} does not say its condition.");
+                }
+                else if (Expression(filter, "condition", at, null) is { } expression && isFollowed)
+                {
+                    filters.Add(new(id ?? "", through, expression, requires));
+                }
+            }
+
+            return filters;
+        }
+
         private TValue Refuse<TValue>(string code, string path, string? node, string message, TValue instead = default!)
         {
             Fail(code, path, node, message);
@@ -596,13 +658,32 @@ public static class SemanticQueryDocument
                 writer.WriteEndArray();
             }
 
+            if (context.PathFilters.Count > 0)
+            {
+                writer.WriteStartArray("pathFilters");
+                foreach (var filter in context.PathFilters)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("id", filter.Id);
+                    Texts(writer, "through", filter.Through);
+                    writer.WritePropertyName("condition");
+                    SemanticDocument.WriteExpression(writer, filter.Condition, expressionsAsText);
+                    writer.WriteBoolean("requireMatch", filter.RequireMatch);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
         });
     }
 
     /// <summary>
     /// Writes the description of a query: the description of its root under <c>root</c>, or
-    /// what is wrong with it under <c>errors</c>.
+    /// what is wrong with it under <c>errors</c>. Where the context has path filters, each is
+    /// written under <c>pathFilters</c> as the model has it, without its condition: a
+    /// description holds nothing a person has chosen.
     /// </summary>
     public static string Write(QueryDescription description)
     {
@@ -614,6 +695,36 @@ public static class SemanticQueryDocument
             {
                 writer.WritePropertyName("root");
                 Write(writer, root);
+                if (description.PathFilters.Count > 0)
+                {
+                    writer.WriteStartArray("pathFilters");
+                    foreach (var filter in description.PathFilters)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("id", filter.Id);
+                        writer.WriteStartArray("through");
+                        foreach (var step in filter.Through)
+                        {
+                            writer.WriteStartObject();
+                            writer.WriteString("field", step.Field);
+                            writer.WriteString("of", step.Of);
+                            writer.WriteString("leadsTo", step.LeadsTo);
+                            if (step.StartsFrom.Count > 0)
+                            {
+                                Texts(writer, "startsFrom", step.StartsFrom);
+                            }
+
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndArray();
+                        writer.WriteString("entity", filter.Entity);
+                        writer.WriteBoolean("requireMatch", filter.RequireMatch);
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndArray();
+                }
             }
             else
             {
@@ -799,6 +910,22 @@ public static class SemanticQueryDocument
         writer.WritePropertyName("members");
         Write(writer, node.Members);
 
+        // What the path filters of the context leave to follow from a member of the node, where any applies.
+        if (node.Paths.Count > 0)
+        {
+            writer.WriteStartArray("paths");
+            foreach (var path in node.Paths)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("filter", path.Filter);
+                Texts(writer, "remaining", path.Remaining);
+                Said(writer, "inheritedFrom", path.InheritedFrom);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
         writer.WriteStartArray("columns");
         foreach (var column in node.Columns)
         {
@@ -918,6 +1045,25 @@ public static class SemanticQueryDocument
 
         Texts(writer, "context", members.Context);
         Texts(writer, "filters", members.Filters);
+        if (members.PathFilters.Count > 0)
+        {
+            Texts(writer, "pathFilters", members.PathFilters);
+        }
+
+        if (members.Matches.Count > 0)
+        {
+            writer.WriteStartArray("matches");
+            foreach (var match in members.Matches)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("through", match.Through);
+                Texts(writer, "filters", match.Filters);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
         writer.WriteStartArray("within");
         foreach (var row in members.Within)
         {

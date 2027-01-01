@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -59,7 +60,8 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
         string connectionId, string directory, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         var path = await ResolveAsync(connectionId, directory, context, cancellationToken);
-        var read = await PatternsInAsync(connectionId, directory, context, cancellationToken);
+        var read = await PatternsInAsync(
+            connectionId, await NowAsync(directory, context, cancellationToken), context, cancellationToken);
         return AllowedDirectories.FilesIn(path)
             .Select(file => new DirectoryFile(
                 file.Name,
@@ -311,7 +313,200 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
 
         var found = await ReadAllAsync(
             FileSourceRegistry.FileSourceColumns, FileSourceRegistry.DatasetIs(sourceId, id), [], context, cancellationToken);
-        return FileSourceRegistry.ToFileSource(rows[0], found, dataset);
+        return FileSourceRegistry.ToFileSource(rows[0], found, dataset, await FoldersOfAsync(sourceId, context, cancellationToken));
+    }
+
+    /// <summary>The folders of a data source. None where it has none, or the database does not keep folders yet.</summary>
+    private async Task<FileSourceFolders> FoldersOfAsync(string sourceId, SqlContext? context, CancellationToken cancellationToken)
+    {
+        if (!await FileSourceRegistry.KeepsFoldersAsync(sql, context, cancellationToken))
+        {
+            return FileSourceFolders.None;
+        }
+
+        var rows = await ReadAllAsync(
+            FileSourceRegistry.Folders, FileSourceRegistry.DatasetIs(sourceId, sourceId), [], context, cancellationToken);
+        return rows.Count == 0 ? FileSourceFolders.None : FileSourceRegistry.ToFolders(rows[0]).Folders;
+    }
+
+    /// <summary>The folders of the sources of a connection that have any. None where the database does not keep folders yet.</summary>
+    private async Task<IReadOnlyList<(string SourceId, FileSourceFolders Folders)>> FoldersOnAsync(
+        string connectionId, SqlContext? context, CancellationToken cancellationToken)
+    {
+        if (!await FileSourceRegistry.KeepsFoldersAsync(sql, context, cancellationToken))
+        {
+            return [];
+        }
+
+        var onConnection = (await ReadAllAsync(
+                FileSourceRegistry.SourceDirectories, FileSourceRegistry.OnConnection(connectionId), [], context, cancellationToken))
+            .Select(each => FileSourceRegistry.ToSourceDirectory(each).SourceId)
+            .ToHashSet(StringComparer.Ordinal);
+        return (await ReadAllAsync(FileSourceRegistry.Folders, [], [], context, cancellationToken))
+            .Select(FileSourceRegistry.ToFolders)
+            .Where(each => onConnection.Contains(each.SourceId))
+            .OrderBy(each => each.SourceId, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Checks the folders a data source is to move its files to: that each is a directory
+    /// under its connection's that is there, is not the directory its files arrive in, and is
+    /// not a directory a data source reads its files from.
+    /// </summary>
+    /// <exception cref="ArgumentException">A folder is written as none can be, is where the files arrive, or the two are one.</exception>
+    /// <exception cref="InvalidOperationException">A folder is not there, may not be read, or is read by a data source.</exception>
+    private async Task CheckFoldersAsync(
+        DataSource source, FileSourceFolders folders, SqlContext? context, CancellationToken cancellationToken)
+    {
+        folders.Check(source.Directory!);
+        var connection = await FileSourceRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Connection '{source.DirectoryConnectionId}' does not exist.");
+        var readers = (await ReadAllAsync(
+                FileSourceRegistry.SourceDirectories, FileSourceRegistry.OnConnection(connection.Id), [], context, cancellationToken))
+            .Select(FileSourceRegistry.ToSourceDirectory)
+            .OrderBy(each => each.SourceId, StringComparer.Ordinal)
+            .ToArray();
+
+        // The folders are held to the rules as they are now, with the value of each variable they name.
+        var arrivals = await NowAsync(source.Directory!, context, cancellationToken);
+        var now = new List<string>();
+        foreach (var (folder, what) in new[] { (folders.Archive, "archive"), (folders.Rejected, "rejected") })
+        {
+            if (folder is null)
+            {
+                continue;
+            }
+
+            var place = await NowAsync(folder, context, cancellationToken);
+            if (string.Equals(place, arrivals, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    $"The {what} folder is the directory the files arrive in. A file is moved out of that directory, " +
+                    "so the folder is another one.");
+            }
+
+            if (now.Contains(place, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    "The archive folder and the rejected folder are the same directory. They are two, so that a file that " +
+                    "was copied is told from one that was not.");
+            }
+
+            now.Add(place);
+            if (!Directory.Exists(directories.Resolve(connection, place)))
+            {
+                throw new InvalidOperationException(
+                    $"The {what} folder {PlaceOf(connection, place)} is not there, as the host sees it. It is made " +
+                    "first, by whoever keeps the directory: AbcDw makes no directory.");
+            }
+
+            foreach (var reader in readers)
+            {
+                if (string.Equals(await AsItIsNowAsync(reader.Directory, context, cancellationToken), place, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"The {what} folder {PlaceOf(connection, place)} is where data source '{reader.SourceId}' reads its files " +
+                        "from. A file that is moved there would be read as one of its files.");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A path under a connection's directory as it is now: as it is written, with the value of
+    /// each environment variable it names in place of the tag, which is what the host reads.
+    /// A path that names no variable is as it is written.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The path names a variable there is none of, or comes to something that cannot be a path
+    /// under a connection's directory, such as one with <c>..</c> in it.
+    /// </exception>
+    private async Task<string> NowAsync(string written, SqlContext? context, CancellationToken cancellationToken)
+    {
+        if (!EnvironmentValues.AreNamedIn(written))
+        {
+            return written;
+        }
+
+        try
+        {
+            var now = (await EnvironmentValues.ReadAsync(sql, context, cancellationToken)).ApplyAsText(written, "directory");
+            AllowedDirectories.CheckRelative(now);
+            return now;
+        }
+        catch (ArgumentException refused)
+        {
+            throw new InvalidOperationException($"The directory '{written}' cannot be read as it is written now. {refused.Message}");
+        }
+    }
+
+    /// <summary>A path as it is now, or as it is written where what it comes to now cannot be said: for telling two paths apart.</summary>
+    private async Task<string> AsItIsNowAsync(string written, SqlContext? context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await NowAsync(written, context, cancellationToken);
+        }
+        catch (InvalidOperationException)
+        {
+            return written;
+        }
+    }
+
+    /// <summary>
+    /// The directory a data source of files reads and the folders it moves its files to, each
+    /// as it is now: from the directory of its connection, with the value of each environment
+    /// variable it names in place of the tag.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The data source does not exist or is not one of files, or a path names a variable there
+    /// is none of, or comes to something that cannot be a path under a connection's directory.
+    /// </exception>
+    public async Task<FileSourcePlaces> GetPlacesAsync(
+        string sourceId, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var source = await RequireSourceAsync(sourceId, context, cancellationToken);
+        var folders = await FoldersOfAsync(sourceId, context, cancellationToken);
+        return new FileSourcePlaces(
+            await NowAsync(source.Directory!, context, cancellationToken),
+            folders.Archive is null ? null : await NowAsync(folders.Archive, context, cancellationToken),
+            folders.Rejected is null ? null : await NowAsync(folders.Rejected, context, cancellationToken));
+    }
+
+    /// <summary>How a message names a directory under a connection's.</summary>
+    private static string PlaceOf(DirectoryConnection connection, string relative) => relative.Length == 0
+        ? $"(the directory of connection '{connection.Id}' itself)"
+        : $"{relative} of connection '{connection.Id}'";
+
+    /// <summary>
+    /// Gives a data source of files the folders its files are moved to, in place of those it
+    /// had. Files that were moved before stay where they are, and are still read from there.
+    /// </summary>
+    /// <param name="sourceId">The ID of the data source.</param>
+    /// <param name="folders">The folders, or <see cref="FileSourceFolders.None"/> for files that stay where they arrive.</param>
+    /// <param name="context">Who is changing them and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <exception cref="ArgumentException">A folder is written as none can be, is where the files arrive, or the two are one.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The data source does not exist or is not one of files, or a folder is not there, may not
+    /// be read, or is read by a data source.
+    /// </exception>
+    /// <exception cref="DatabaseNotSetUpException">The tables of folders are missing: the database was set up before they were kept.</exception>
+    public async Task SetFoldersAsync(
+        string sourceId, FileSourceFolders folders, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        await sql.ExecuteAsync(await PlanSetFoldersAsync(sourceId, folders, context, cancellationToken), context, cancellationToken);
+
+    /// <summary>The commands that give the data source of files its folders. See <see cref="SetFoldersAsync"/>.</summary>
+    public async Task<BatchCommand> PlanSetFoldersAsync(
+        string sourceId, FileSourceFolders folders, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(folders);
+        var source = await RequireSourceAsync(sourceId, context, cancellationToken);
+        await RequireAsync(sourceId, context, cancellationToken);
+        await FileSourceRegistry.RequireFoldersAsync(sql, context, cancellationToken);
+        await CheckFoldersAsync(source, folders, context, cancellationToken);
+        return new BatchCommand([.. FileSourceRegistry.SetFolders(sourceId, folders)]);
     }
 
     /// <summary>
@@ -376,9 +571,29 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
         var label = $"Data source '{source.Id}'";
         var dataset = definition.ToDataset(source);
         dataset.Check();
+        if (definition.Folders.Any)
+        {
+            await FileSourceRegistry.RequireFoldersAsync(sql, context, cancellationToken);
+            await CheckFoldersAsync(source, definition.Folders, context, cancellationToken);
+        }
+
+        // A directory that files are moved to is not one a source reads: what was moved there would be read as its files.
+        var arrivals = await NowAsync(source.Directory!, context, cancellationToken);
+        foreach (var each in await FoldersOnAsync(source.DirectoryConnectionId!, context, cancellationToken))
+        {
+            foreach (var folder in new[] { each.Folders.Archive, each.Folders.Rejected }.OfType<string>())
+            {
+                if (string.Equals(await AsItIsNowAsync(folder, context, cancellationToken), arrivals, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"{label} cannot read {PlaceOf(source)}: data source '{each.SourceId}' moves its files there, and a file that " +
+                        "was moved there would be read as a file of this one.");
+                }
+            }
+        }
 
         // A file is one source's, as a table is one dataset's.
-        var others = await PatternsInAsync(source.DirectoryConnectionId!, source.Directory!, context, cancellationToken);
+        var others = await PatternsInAsync(source.DirectoryConnectionId!, arrivals, context, cancellationToken);
         if (others.FirstOrDefault(other => string.Equals(other.Pattern, definition.Pattern, StringComparison.OrdinalIgnoreCase))
             is { SourceId: { } same })
         {
@@ -435,6 +650,7 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
             FileSourceRegistry.InsertDirectory(source),
             .. DataSourceRegistry.Insert(dataset, context),
             .. FileSourceRegistry.Insert(definition),
+            .. definition.Folders.Any ? [FileSourceRegistry.InsertFolders(source.Id, definition.Folders)] : Array.Empty<ISqlCommand>(),
             new CreateSchemaCommand(source.Schema),
             .. readable,
             new CreateSchemaCommand(source.IngestSchema),
@@ -472,7 +688,11 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
                 dataset.Id,
                 [
                     new DropObjectCommand(source.IngestTableOf(dataset.Id), SqlObjectKind.Table),
-                    .. FileSourceRegistry.DeleteDataset(sourceId, dataset.Id),
+                    .. FileSourceRegistry.DeleteDataset(
+                        sourceId,
+                        dataset.Id,
+                        await FileSourceRegistry.KeepsRejectedFilesAsync(sql, context, cancellationToken),
+                        await FileSourceRegistry.KeepsFoldersAsync(sql, context, cancellationToken)),
                 ],
                 context,
                 cancellationToken));
@@ -490,8 +710,9 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
 
     /// <summary>
     /// The files of a data source of files, by name in order: those in its directory that its
-    /// pattern takes, each said to be new, copied, or changed since it was copied, and those a
-    /// load copied that are gone from the directory.
+    /// pattern takes, each said to be new, copied, changed since it was copied, or still
+    /// arriving, and those a load copied that are no longer there, each said to be in the
+    /// archive folder, with where, or gone.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist or is not one of files, its connection is gone, or its
@@ -503,9 +724,34 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
     {
         var source = await RequireSourceAsync(sourceId, context, cancellationToken);
         var definition = await RequireAsync(sourceId, context, cancellationToken);
-        var directory = await DirectoryOfAsync(source, context, cancellationToken);
-        return FilesOf(definition, directory, await CopiedAsync(sourceId, context, cancellationToken));
+        var files = (await ListAsync(source, definition, context, cancellationToken)).Files;
+
+        // A file is marked with the latest load that rejected it as it is now. One that has been
+        // written since, or copied since, is as any other file.
+        var rejections = (await RejectedAsync(sourceId, context, cancellationToken))
+            .GroupBy(rejection => rejection.File.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.MaxBy(rejection => rejection.Load), StringComparer.Ordinal);
+        return files
+            .Select(file => file.State is not DatasetFileState.Gone
+                && file.ArchivedAs is null
+                && rejections.TryGetValue(file.Name, out var rejection)
+                && rejection.Load > (file.Load ?? 0)
+                && rejection.File.Size == file.Size
+                && rejection.File.ModifiedAt == file.ModifiedAt
+                    ? file with { Rejection = new DatasetFileRejection(rejection.Load, rejection.File.Reason) }
+                    : file)
+            .ToArray();
     }
+
+    /// <summary>The files the loads of a data source rejected, each with its load. None where the database does not record them yet.</summary>
+    private async Task<IReadOnlyList<(int Load, RejectedFile File)>> RejectedAsync(
+        string sourceId, SqlContext? context, CancellationToken cancellationToken) =>
+        await FileSourceRegistry.KeepsRejectedFilesAsync(sql, context, cancellationToken)
+            ? (await ReadAllAsync(
+                FileSourceRegistry.RejectedFiles, FileSourceRegistry.DatasetIs(sourceId, sourceId), [], context, cancellationToken))
+            .Select(FileSourceRegistry.ToRejected)
+            .ToArray()
+            : [];
 
     /// <summary>
     /// The files the loads of a data source of files copied, by name in order, each as it was
@@ -533,14 +779,104 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
             FileSourceRegistry.LatestFirst,
             context,
             cancellationToken);
-        return rows.Select(FileSourceRegistry.ToLoad).ToArray();
+        var rejected = (await RejectedAsync(sourceId, context, cancellationToken))
+            .ToLookup(rejection => rejection.Load, rejection => rejection.File);
+        return rows
+            .Select(FileSourceRegistry.ToLoad)
+            .Select(load => rejected.Contains(load.Number)
+                ? load with { Rejected = rejected[load.Number].OrderBy(file => file.Name, StringComparer.Ordinal).ToArray() }
+                : load)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Checks the files a load of a data source of files would copy, without loading anything:
+    /// each is read from its first line to its last as the load would read it, and everything
+    /// that is wrong with it is told, where a load stops at the first. Nothing is written, to
+    /// the database or to the directory, and no file is moved.
+    /// </summary>
+    /// <param name="sourceId">The ID of the data source.</param>
+    /// <param name="type">
+    /// Which load's files to check: the new and the changed ones, which an incremental load
+    /// copies, or every file a reload copies: those in the directory and those in the archive folder.
+    /// </param>
+    /// <param name="context">Who is asking and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <returns>
+    /// A check for each file, by name in order. Of a file with many problems the first
+    /// <see cref="FileCheck.MaxProblemsKept"/> are kept and all are counted. A file that is
+    /// still arriving is left out, as a load leaves it.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// The data source does not exist or is not one of files, its connection is gone, or its
+    /// directory is one that may not be read.
+    /// </exception>
+    /// <exception cref="IOException">The directory is not there, or cannot be read.</exception>
+    public async Task<IReadOnlyList<FileCheck>> CheckAsync(
+        string sourceId,
+        DatasetLoadType type = DatasetLoadType.Incremental,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var source = await RequireSourceAsync(sourceId, context, cancellationToken);
+        var definition = await RequireAsync(sourceId, context, cancellationToken);
+        var listing = await ListAsync(source, definition, context, cancellationToken);
+        var files = listing.Files
+            .Where(file => file.State is DatasetFileState.New or DatasetFileState.Changed
+                || (type is DatasetLoadType.Reload && file.State is DatasetFileState.Loaded))
+            .ToArray();
+
+        // Reading a file whole takes the time its size asks for, which the caller does not wait out on its own thread.
+        return await Task.Run(
+            () => files.Select(file => CheckFile(listing.Paths[file.Name], file, definition, cancellationToken)).ToArray(),
+            cancellationToken);
+    }
+
+    /// <summary>Reads one file whole and gathers what is wrong with it. A file that cannot be opened says so as its one problem.</summary>
+    private static FileCheck CheckFile(string path, DatasetFile file, FileSource definition, CancellationToken cancellationToken)
+    {
+        long rows = 0;
+        long count = 0;
+        var kept = new List<FileProblem>();
+        void Tell(FileProblem problem)
+        {
+            count++;
+            if (kept.Count < FileCheck.MaxProblemsKept)
+            {
+                kept.Add(problem);
+            }
+        }
+
+        try
+        {
+            foreach (var (_, problem) in Scan(path, file.Name, definition))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (problem is null)
+                {
+                    rows++;
+                }
+                else
+                {
+                    Tell(problem);
+                }
+            }
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        {
+            Tell(new FileProblem(null, $"File {file.Name} could not be read. {unread.Message}"));
+        }
+
+        return new FileCheck(file, rows, count, kept);
     }
 
     /// <summary>
     /// Loads a data source of files from its files, and records the load. An incremental load
     /// copies the files that are new and those that have changed since they were copied, in
-    /// place of what it held of them. A reload copies every file that is there, in place of
-    /// everything the source's table held.
+    /// place of what it held of them. A reload copies every file that is there, and every
+    /// file that was moved to the archive folder, in place of what the source's table held. A
+    /// file that cannot be copied is rejected and the others are copied all the same. Where
+    /// the source has folders, the files are moved to them once the load is kept.
     /// </summary>
     /// <param name="sourceId">The ID of the data source.</param>
     /// <param name="type">What to copy.</param>
@@ -551,12 +887,41 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
     /// </param>
     /// <param name="cancellationToken">Cancels the load. Nothing of a cancelled load is kept, and it is not recorded.</param>
     /// <returns>
-    /// The load as it was recorded. One that failed says why, with the file and the line where
-    /// it is about one, and has copied nothing: the dataset holds what it held before.
+    /// The load as it was recorded. One that rejected a file is <see cref="DatasetLoadStatus.Incomplete"/>
+    /// and names each such file with the reason. One that failed says why and has copied
+    /// nothing: the dataset holds what it held before. One that did not fail and could not
+    /// move a file says so as its error.
     /// </returns>
+    /// <remarks>
+    /// <para>
+    /// A file is copied whole or not at all, and one that is rejected changes nothing: the
+    /// table keeps what it held of the file, under a reload too, so a file that cannot be read
+    /// takes no rows away. A file is rejected when it is not written as the source's files
+    /// are, holds a row that cannot be a row of the table, cannot be opened, or is changed
+    /// while it is read.
+    /// </para>
+    /// <para>
+    /// The files that are copied, and the record of them and of those that were rejected, are
+    /// kept together or not at all. When a file is rejected, what the load had done is undone,
+    /// the files after it are read through once, so that everything that would be rejected is
+    /// found in one go, and the load is done again without them.
+    /// </para>
+    /// <para>
+    /// A source with an archive folder has each file that was copied moved there, under
+    /// <see cref="FileSource.MovedName"/>: those this load copied, and those an earlier load
+    /// copied that are still where they arrived. Where a file goes is recorded with the load,
+    /// before it is moved, so a file is either where it arrived or where the record says. A
+    /// source with a rejected folder has each file moved there that was rejected for what it
+    /// holds, with a note beside it, under <see cref="FileSource.NoteName"/>, that says
+    /// everything that is wrong with it; one that could not be opened, or changed while it
+    /// was read, stays. No file is ever written over. A file that was written within <see cref="FileSource.SettleTime"/>
+    /// is left for the next load by a source that has a folder.
+    /// </para>
+    /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// The data source does not exist or is not one of files.
     /// </exception>
+    /// <exception cref="DatabaseNotSetUpException">The table that records rejected files is missing: the database was set up before it was kept.</exception>
     public async Task<DatasetLoad> LoadAsync(
         string sourceId,
         DatasetLoadType type,
@@ -566,6 +931,7 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
     {
         var source = await RequireSourceAsync(sourceId, context, cancellationToken);
         var definition = await RequireAsync(sourceId, context, cancellationToken);
+        await AbcDwDatabase.RequireTablesAsync(sql, [FileSourceRegistry.RejectedFiles], context, cancellationToken);
         var id = sourceId;
         var table = source.IngestTableOf(id);
         var startedAt = Now();
@@ -585,84 +951,261 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
             new(sourceId, id, number, type, status, startedAt, Now(), filesLoaded, filesRemoved, added, removed, error,
                 context?.User, context?.Comment);
 
+        // A place for a file in a folder that no file has yet, on the disk or in this load.
+        string Free(string folder, string name, string mark, HashSet<string> chosen)
+        {
+            for (var copy = 1; ; copy++)
+            {
+                var place = Path.Combine(folder, FileSource.MovedName(name, mark, startedAt, copy));
+                if (!File.Exists(place) && chosen.Add(place))
+                {
+                    return place;
+                }
+            }
+        }
+
+        DatasetLoad done;
+        var moves = new List<(string Name, string From, string To, string What)>();
+        var problems = new List<string>();
         try
         {
-            var directory = await DirectoryOfAsync(source, context, cancellationToken);
-            var copiedBefore = await CopiedAsync(sourceId, context, cancellationToken);
-            var files = FilesOf(definition, directory, copiedBefore);
+            var listing = await ListAsync(source, definition, context, cancellationToken);
+            var files = listing.Files;
+            var copiedBefore = listing.CopiedBefore;
+            var keepsFolders = await FileSourceRegistry.KeepsFoldersAsync(sql, context, cancellationToken);
+            var (archive, archiveAt, archiveProblem) = await FolderOfAsync(
+                listing.Connection, definition.Folders.Archive, "archive", context, cancellationToken);
+            var (rejectedFolder, _, rejectedProblem) = await FolderOfAsync(
+                listing.Connection, definition.Folders.Rejected, "rejected", context, cancellationToken);
+            problems.AddRange(new[] { archiveProblem, rejectedProblem }.OfType<string>());
 
-            await using var batch = await sql.BeginBatchAsync(context, statementTimeout ?? StatementTimeout, cancellationToken);
-            long rowsRemoved = 0;
-            var filesRemoved = 0;
-            DatasetFile[] toCopy;
-            if (type is DatasetLoadType.Reload)
-            {
-                rowsRemoved = copiedBefore.Sum(file => file.Rows ?? 0);
-                filesRemoved = files.Count(file => file.State is DatasetFileState.Gone);
-                if (copiedBefore.Count > 0)
-                {
-                    await batch.ExecuteAsync(new DeleteRowsCommand(table) { AllRows = true }, cancellationToken);
-                    await batch.ExecuteAsync(FileSourceRegistry.DeleteFiles(sourceId, id), cancellationToken);
-                }
-
-                toCopy = files.Where(file => file.State is not DatasetFileState.Gone).ToArray();
-            }
-            else
-            {
-                // What the dataset holds of a file that has changed gives way to the file as it is now.
-                foreach (var changed in files.Where(file => file.State is DatasetFileState.Changed))
-                {
-                    rowsRemoved += changed.Rows ?? 0;
-                    await batch.ExecuteAsync(
-                        new DeleteRowsCommand(table)
-                        {
-                            Filters = [new SqlFilter(new(FileSource.SourceFileColumn), SqlFilterOperator.Equal, changed.Name)],
-                        },
-                        cancellationToken);
-                    await batch.ExecuteAsync(FileSourceRegistry.DeleteFile(sourceId, id, changed.Name), cancellationToken);
-                }
-
-                toCopy = files.Where(file => file.State is DatasetFileState.New or DatasetFileState.Changed).ToArray();
-            }
-
+            // A file that is still arriving is left as it is: not copied, and what the table holds of it stays.
+            var arriving = files
+                .Where(file => file.State is DatasetFileState.Arriving)
+                .Select(file => file.Name)
+                .ToHashSet(StringComparer.Ordinal);
             SqlColumnName[] columns =
             [
                 .. definition.Columns.Select(column => column.Column.Name),
                 .. FileSource.OwnColumns.Select(column => column.Name),
             ];
-            var copied = new List<DatasetFile>();
-            long rowsAdded = 0;
-            foreach (var file in toCopy)
-            {
-                var path = Path.Combine(directory, file.Name);
-                var counter = new RowCounter();
-                await batch.ExecuteAsync(
-                    new BulkInsertRowsCommand(
-                        table, columns, ReadAsync(path, file.Name, definition, startedAt, counter, cancellationToken)),
-                    cancellationToken);
+            var rejected = new List<RejectedFile>();
+            var forWhatTheyHold = new HashSet<string>(StringComparer.Ordinal);
+            var toArchive = new List<(string Name, string From, string To, string What)>();
 
-                // A file that was being written while it was read is not one whose rows can be relied on.
-                var after = new FileInfo(path);
-                if (!after.Exists || after.Length != file.Size || ModifiedAt(after) != file.ModifiedAt)
+            // The load with the rejected files left out: the load as it was recorded, or the file
+            // that was rejected on the way, with why and the files that were to be copied after it.
+            async Task<(DatasetLoad? Load, DatasetFile? Refused, string? Reason, bool ForWhatItHolds, DatasetFile[] After)> LoadWithoutAsync()
+            {
+                var aside = rejected.Select(file => file.Name).ToHashSet(StringComparer.Ordinal);
+                toArchive.Clear();
+                await using var batch = await sql.BeginBatchAsync(context, statementTimeout ?? StatementTimeout, cancellationToken);
+                long rowsRemoved = 0;
+                var filesRemoved = 0;
+                DatasetFile[] toCopy;
+                DatasetFile[] replaced = [];
+                if (type is DatasetLoadType.Reload)
                 {
-                    throw new IOException(
-                        $"File {file.Name} was changed while it was being read. Load again once it is whole.");
+                    // What the table holds of a file that is rejected or still arriving stays, and everything else gives way.
+                    var kept = copiedBefore.Where(file => aside.Contains(file.Name) || arriving.Contains(file.Name)).ToArray();
+                    replaced = copiedBefore.Where(file => !aside.Contains(file.Name) && !arriving.Contains(file.Name)).ToArray();
+                    rowsRemoved = replaced.Sum(file => file.Rows ?? 0);
+                    filesRemoved = files.Count(file => file.State is DatasetFileState.Gone);
+                    if (replaced.Length > 0 && kept.Length == 0)
+                    {
+                        await batch.ExecuteAsync(new DeleteRowsCommand(table) { AllRows = true }, cancellationToken);
+                        await batch.ExecuteAsync(FileSourceRegistry.DeleteFiles(sourceId, id), cancellationToken);
+                    }
+                    else if (replaced.Length > 0)
+                    {
+                        await batch.ExecuteAsync(
+                            new DeleteRowsCommand(table)
+                            {
+                                Filters = kept
+                                    .Select(file => new SqlFilter(new(FileSource.SourceFileColumn), SqlFilterOperator.NotEqual, file.Name))
+                                    .ToArray(),
+                            },
+                            cancellationToken);
+                        foreach (var file in replaced)
+                        {
+                            await batch.ExecuteAsync(FileSourceRegistry.DeleteFile(sourceId, id, file.Name), cancellationToken);
+                        }
+                    }
+
+                    toCopy = files
+                        .Where(file => file.State is DatasetFileState.New or DatasetFileState.Changed or DatasetFileState.Loaded
+                            && !aside.Contains(file.Name))
+                        .ToArray();
+                }
+                else
+                {
+                    // What the dataset holds of a file that has changed gives way to the file as it is now.
+                    foreach (var changed in files.Where(file => file.State is DatasetFileState.Changed && !aside.Contains(file.Name)))
+                    {
+                        rowsRemoved += changed.Rows ?? 0;
+                        await batch.ExecuteAsync(
+                            new DeleteRowsCommand(table)
+                            {
+                                Filters = [new SqlFilter(new(FileSource.SourceFileColumn), SqlFilterOperator.Equal, changed.Name)],
+                            },
+                            cancellationToken);
+                        await batch.ExecuteAsync(FileSourceRegistry.DeleteFile(sourceId, id, changed.Name), cancellationToken);
+                    }
+
+                    toCopy = files
+                        .Where(file => file.State is DatasetFileState.New or DatasetFileState.Changed && !aside.Contains(file.Name))
+                        .ToArray();
                 }
 
-                copied.Add(file with { State = DatasetFileState.Loaded, Rows = counter.Rows, LoadedAt = startedAt, Load = number });
-                rowsAdded += counter.Rows;
+                var copied = new List<DatasetFile>();
+                long rowsAdded = 0;
+                for (var at = 0; at < toCopy.Length; at++)
+                {
+                    var file = toCopy[at];
+                    var path = listing.Paths[file.Name];
+                    var counter = new RowCounter();
+                    FileInfo before;
+                    try
+                    {
+                        before = new FileInfo(path);
+                        if (!before.Exists)
+                        {
+                            throw new IOException($"File {file.Name} is no longer there.");
+                        }
+
+                        await batch.ExecuteAsync(
+                            new BulkInsertRowsCommand(
+                                table, columns, ReadAsync(path, file.Name, definition, startedAt, counter, cancellationToken)),
+                            cancellationToken);
+
+                        // A file that was being written while it was read is not one whose rows can be relied on.
+                        var after = new FileInfo(path);
+                        if (!after.Exists || after.Length != before.Length || ModifiedAt(after) != ModifiedAt(before))
+                        {
+                            throw new IOException(
+                                $"File {file.Name} was changed while it was being read. Load again once it is whole.");
+                        }
+                    }
+                    catch (Exception refusal) when (refusal is InvalidDataException or IOException or UnauthorizedAccessException)
+                    {
+                        // The file is at fault and not the load. Leaving here undoes what the batch has done.
+                        return (null, file, refusal.Message, refusal is InvalidDataException, toCopy[(at + 1)..]);
+                    }
+
+                    copied.Add(file with
+                    {
+                        State = DatasetFileState.Loaded,
+                        Size = before.Length,
+                        ModifiedAt = ModifiedAt(before),
+                        Rows = counter.Rows,
+                        LoadedAt = startedAt,
+                        Load = number,
+                    });
+                    rowsAdded += counter.Rows;
+                }
+
+                foreach (var command in FileSourceRegistry.Insert(sourceId, id, copied))
+                {
+                    await batch.ExecuteAsync(command, cancellationToken);
+                }
+
+                var copiedNow = copied.Select(file => file.Name).ToHashSet(StringComparer.Ordinal);
+                if (keepsFolders)
+                {
+                    // Where a file that a reload took the rows of was moved to is no longer told of.
+                    foreach (var gone in replaced.Where(file => !copiedNow.Contains(file.Name)))
+                    {
+                        await batch.ExecuteAsync(FileSourceRegistry.DeleteArchived(sourceId, gone.Name), cancellationToken);
+                    }
+                }
+
+                if (archive is not null)
+                {
+                    // What this load copied from where it arrived goes to the archive folder, and so does what an
+                    // earlier load copied that is still there. Where each goes is kept with the load, before it is moved.
+                    var chosen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var stillThere = files.Where(file => file.State is DatasetFileState.Loaded
+                        && file.ArchivedAs is null
+                        && !copiedNow.Contains(file.Name)
+                        && !aside.Contains(file.Name));
+                    foreach (var file in copied.Where(file => file.ArchivedAs is null).Concat(stillThere))
+                    {
+                        var to = Free(archive, file.Name, "archived", chosen);
+                        toArchive.Add((file.Name, listing.Paths[file.Name], to, "archive"));
+                        foreach (var command in FileSourceRegistry.SetArchived(
+                            sourceId, file.Name, archiveAt!, Path.GetFileName(to), startedAt))
+                        {
+                            await batch.ExecuteAsync(command, cancellationToken);
+                        }
+                    }
+                }
+
+                // The rows and the record of them are there together, or not at all.
+                var load = Ended(
+                    rejected.Count == 0 ? DatasetLoadStatus.Succeeded : DatasetLoadStatus.Incomplete,
+                    copied.Count,
+                    filesRemoved,
+                    rowsAdded,
+                    rowsRemoved,
+                    null) with { Rejected = rejected.Count == 0 ? [] : rejected.ToArray() };
+                await batch.ExecuteAsync(FileSourceRegistry.Insert(load), cancellationToken);
+                foreach (var command in FileSourceRegistry.InsertRejected(sourceId, id, number, load.Rejected))
+                {
+                    await batch.ExecuteAsync(command, cancellationToken);
+                }
+
+                await batch.CommitAsync(cancellationToken);
+                return (load, null, null, false, []);
             }
 
-            foreach (var command in FileSourceRegistry.Insert(sourceId, id, copied))
+            while (true)
             {
-                await batch.ExecuteAsync(command, cancellationToken);
+                var (load, refused, reason, forWhatItHolds, after) = await LoadWithoutAsync();
+                if (load is not null)
+                {
+                    done = load;
+                    break;
+                }
+
+                var isFirst = rejected.Count == 0;
+                rejected.Add(new RejectedFile(refused!.Name, refused.Size, refused.ModifiedAt, reason!));
+                if (forWhatItHolds)
+                {
+                    forWhatTheyHold.Add(refused.Name);
+                }
+
+                if (isFirst)
+                {
+                    // The files after the first that is rejected are read through once, so that the
+                    // load is done again once for everything that is wrong, and not once for each file.
+                    var found = await Task.Run(
+                        () => after
+                            .Select(file => (File: file, Problem: FirstProblemOf(listing.Paths[file.Name], file.Name, definition, cancellationToken)))
+                            .Where(each => each.Problem.Reason is not null)
+                            .ToArray(),
+                        cancellationToken);
+                    foreach (var (file, problem) in found)
+                    {
+                        rejected.Add(new RejectedFile(file.Name, file.Size, file.ModifiedAt, problem.Reason!));
+                        if (problem.ForWhatItHolds)
+                        {
+                            forWhatTheyHold.Add(file.Name);
+                        }
+                    }
+                }
             }
 
-            // The rows and the record of them are there together, or not at all.
-            var load = Ended(DatasetLoadStatus.Succeeded, copied.Count, filesRemoved, rowsAdded, rowsRemoved, null);
-            await batch.ExecuteAsync(FileSourceRegistry.Insert(load), cancellationToken);
-            await batch.CommitAsync(cancellationToken);
-            return load;
+            moves.AddRange(toArchive);
+            if (rejectedFolder is not null)
+            {
+                // A file that was rejected for what it holds goes to the rejected folder. One that is in the
+                // archive folder, which only a reload reads, stays there.
+                var chosen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var arrived = files.Where(file => file.ArchivedAs is null).Select(file => file.Name).ToHashSet(StringComparer.Ordinal);
+                moves.AddRange(rejected
+                    .Where(file => forWhatTheyHold.Contains(file.Name) && arrived.Contains(file.Name))
+                    .Select(file => (file.Name, listing.Paths[file.Name], Free(rejectedFolder, file.Name, "rejected", chosen), "rejected")));
+            }
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
@@ -671,7 +1214,162 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
             await sql.ExecuteAsync(FileSourceRegistry.Insert(failed), context, cancellationToken);
             return failed;
         }
+
+        // The load is kept. A file that cannot be moved stays where it is, and the load says so. A file
+        // that went to the rejected folder has a note written beside it, of everything that is wrong with it.
+        await Task.Run(
+            () =>
+            {
+                foreach (var move in moves)
+                {
+                    try
+                    {
+                        File.Move(move.From, move.To, overwrite: false);
+                    }
+                    catch (Exception unmoved) when (unmoved is IOException or UnauthorizedAccessException)
+                    {
+                        problems.Add($"File {move.Name} was not moved to the {move.What} folder. {unmoved.Message}");
+                        continue;
+                    }
+
+                    if (move.What != "rejected")
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var file = done.Rejected.First(each => each.Name == move.Name);
+                        var check = CheckFile(
+                            move.To,
+                            new DatasetFile(file.Name, DatasetFileState.New, file.Size, file.ModifiedAt, null, null, null),
+                            definition,
+                            cancellationToken);
+                        var note = Path.Combine(Path.GetDirectoryName(move.To)!, FileSource.NoteName(Path.GetFileName(move.To)));
+                        using var written = new StreamWriter(
+                            new FileStream(note, FileMode.CreateNew, FileAccess.Write, FileShare.None),
+                            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                        written.Write(NoteOf(source, definition, done, file, Path.GetFileName(move.To), check));
+                    }
+                    catch (Exception unwritten) when (unwritten is IOException or UnauthorizedAccessException)
+                    {
+                        problems.Add($"No note was written beside file {move.Name} in the rejected folder. {unwritten.Message}");
+                    }
+                }
+            },
+            cancellationToken);
+
+        if (problems.Count == 0)
+        {
+            return done;
+        }
+
+        var told = string.Join(" ", problems);
+        told = told.Length > DatasetLoad.MaxErrorLength ? told[..DatasetLoad.MaxErrorLength] : told;
+        await sql.ExecuteAsync(FileSourceRegistry.SetError(done, told), context, cancellationToken);
+        return done with { Error = told };
     }
+
+    /// <summary>
+    /// The note that is written beside a rejected file: which file it is, which load rejected
+    /// it, and everything that is wrong with it, each with its line, as a check would tell it.
+    /// </summary>
+    /// <param name="source">The data source.</param>
+    /// <param name="definition">Which files the source reads.</param>
+    /// <param name="load">The load that rejected the file.</param>
+    /// <param name="file">The file as the load rejected it, with the first thing that was wrong with it.</param>
+    /// <param name="movedName">The name the file has in the rejected folder.</param>
+    /// <param name="check">What reading the file whole came to.</param>
+    private static string NoteOf(
+        DataSource source, FileSource definition, DatasetLoad load, RejectedFile file, string movedName, FileCheck check)
+    {
+        var line = Environment.NewLine;
+        var note = new StringBuilder();
+        note.Append(CultureInfo.InvariantCulture, $"{file.Name} was rejected by load {load.Number} of data source {source.Id}, ");
+        note.Append(CultureInfo.InvariantCulture, $"which started at {load.StartedAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC.{line}");
+        note.Append(CultureInfo.InvariantCulture, $"Nothing of it was copied: the source holds of it what it held before.{line}");
+        note.Append(CultureInfo.InvariantCulture, $"It was moved here as {movedName}.{line}{line}");
+
+        // A file that reads well now was rejected for what the load said, which is then all there is to tell.
+        var problems = check.ProblemCount == 0 ? [new FileProblem(null, file.Reason)] : check.Problems;
+        var count = Math.Max(check.ProblemCount, 1);
+        note.Append(count == 1
+            ? "1 thing is wrong with it:"
+            : count > problems.Count
+                ? string.Create(CultureInfo.InvariantCulture, $"{count} things are wrong with it. The first {problems.Count}:")
+                : string.Create(CultureInfo.InvariantCulture, $"{count} things are wrong with it:"));
+        note.Append(line).Append(line);
+        foreach (var problem in problems)
+        {
+            note.Append(problem.Line is { } at
+                ? string.Create(CultureInfo.InvariantCulture, $"Line {at}: {problem.Message}")
+                : problem.Message);
+            note.Append(line);
+        }
+
+        if (count > problems.Count)
+        {
+            note.Append(CultureInfo.InvariantCulture, $"And {count - problems.Count} more after these.{line}");
+        }
+
+        note.Append(line);
+        note.Append(CultureInfo.InvariantCulture, $"Put right, the file goes back to {PlaceOf(source)}, under a name that {definition.Pattern} takes, ");
+        note.Append(CultureInfo.InvariantCulture, $"and the next load copies it.{line}");
+        return note.ToString();
+    }
+
+    /// <summary>A folder of a source as the host knows it, or why no file can be moved to it. Neither for a source without that folder.</summary>
+    private async Task<(string? Path, string? Relative, string? Problem)> FolderOfAsync(
+        DirectoryConnection connection, string? written, string what, SqlContext? context, CancellationToken cancellationToken)
+    {
+        if (written is null)
+        {
+            return (null, null, null);
+        }
+
+        try
+        {
+            var relative = await NowAsync(written, context, cancellationToken);
+            var folder = directories.Resolve(connection, relative);
+            return Directory.Exists(folder)
+                ? (folder, relative, null)
+                : (null, null, $"The {what} folder {PlaceOf(connection, relative)} is not there, so no file was moved to it.");
+        }
+        catch (Exception refused) when (refused is InvalidOperationException or ArgumentException)
+        {
+            return (null, null, $"No file was moved to the {what} folder. {refused.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The first thing that is wrong with a file, as a load says it, and whether it is wrong
+    /// for what it holds and not for how it could be reached. No reason for a file that reads well.
+    /// </summary>
+    private static (string? Reason, bool ForWhatItHolds) FirstProblemOf(
+        string path, string name, FileSource definition, CancellationToken cancellationToken)
+    {
+        try
+        {
+            foreach (var (_, problem) in Scan(path, name, definition))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (problem is not null)
+                {
+                    return (ReasonOf(name, problem), true);
+                }
+            }
+
+            return (null, false);
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        {
+            return ($"File {name} could not be read. {unread.Message}", false);
+        }
+    }
+
+    /// <summary>What is wrong with a file as a load says it: with the file's name, and the line where it is about one.</summary>
+    private static string ReasonOf(string name, FileProblem problem) =>
+        problem.Line is { } line ? Refused(name, line, problem.Message).Message : problem.Message;
 
     /// <summary>Counts the rows that are read from a file.</summary>
     private sealed class RowCounter
@@ -698,14 +1396,41 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
     {
         // The file is read as the rows are asked for, and not on the way to asking for the first.
         await Task.Yield();
+        foreach (var (values, problem) in Scan(path, name, definition))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (problem is not null)
+            {
+                // A load takes a file whole or not at all, so the first thing wrong with it ends the reading.
+                throw new InvalidDataException(ReasonOf(name, problem));
+            }
+
+            values![^2] = name;
+            values[^1] = loadedAt;
+            counter.Rows++;
+            yield return values;
+        }
+    }
+
+    /// <summary>
+    /// Reads a file from its first line to its last as a load would, and gives what each row
+    /// came to: the values of the dataset's columns that come from the files, with two places
+    /// left after them for the dataset's own, or what is wrong with the row. Reading goes on
+    /// past a row that has something wrong with it. It ends at something that is wrong with
+    /// the file as a whole, which has no line: text that is not UTF-8, or a first line that
+    /// does not name the dataset's columns.
+    /// </summary>
+    private static IEnumerable<(object?[]? Values, FileProblem? Problem)> Scan(string path, string name, FileSource definition)
+    {
         using var text = Open(path);
         var problems = new List<DelimitedTextProblem>();
         using var rows = DelimitedText.ReadRows(text, definition.Delimiter, definition.Quote, problems).GetEnumerator();
         var places = definition.HasHeader ? null : definition.Columns.Select(column => column.Position!.Value - 1).ToArray();
         var cells = places is null ? 0 : places.Max() + 1;
+        var told = 0;
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            var isText = true;
             try
             {
                 if (!rows.MoveNext())
@@ -715,33 +1440,63 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
             }
             catch (DecoderFallbackException)
             {
-                throw NotUtf8(name);
+                isText = false;
+            }
+
+            if (!isText)
+            {
+                yield return (null, new FileProblem(null, NotUtf8(name).Message));
+                yield break;
             }
 
             var row = rows.Current;
-            if (problems.Count > 0)
+            if (problems.Count > told)
             {
-                throw Refused(name, problems[0].Line, problems[0].Message);
+                // The row is not written as a row is, so nothing is made of its cells.
+                for (; told < problems.Count; told++)
+                {
+                    yield return (null, new FileProblem(problems[told].Line, problems[told].Message));
+                }
+
+                continue;
             }
 
             if (places is null)
             {
-                places = PlacesIn(row, name, definition);
+                string? unnamed = null;
+                try
+                {
+                    places = PlacesIn(row, name, definition);
+                }
+                catch (InvalidDataException refusal)
+                {
+                    unnamed = refusal.Message;
+                }
+
+                if (unnamed is not null)
+                {
+                    yield return (null, new FileProblem(null, unnamed));
+                    yield break;
+                }
+
                 cells = row.Cells.Count;
                 continue;
             }
 
             if (definition.HasHeader ? row.Cells.Count != cells : row.Cells.Count < cells)
             {
-                throw Refused(
-                    name,
-                    row.Line,
-                    definition.HasHeader
-                        ? $"It has {Cells(row.Cells.Count)}, and the first line of the file names {cells} columns."
-                        : $"It has {Cells(row.Cells.Count)}, and the dataset reads column {cells} of each row.");
+                yield return (
+                    null,
+                    new FileProblem(
+                        row.Line,
+                        definition.HasHeader
+                            ? $"It has {Cells(row.Cells.Count)}, and the first line of the file names {cells} columns."
+                            : $"It has {Cells(row.Cells.Count)}, and the dataset reads column {cells} of each row."));
+                continue;
             }
 
             var values = new object?[places.Length + 2];
+            List<FileProblem>? refused = null;
             for (var i = 0; i < places.Length; i++)
             {
                 try
@@ -751,22 +1506,27 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
                 catch (ArgumentException refusal)
                 {
                     var column = definition.Columns[i];
-                    throw Refused(
-                        name,
+                    (refused ??= []).Add(new FileProblem(
                         row.Line,
-                        $"{(definition.HasHeader ? $"Column '{column.Header}'" : $"Column {column.Position}")}: {refusal.Message}");
+                        $"{(definition.HasHeader ? $"Column '{column.Header}'" : $"Column {column.Position}")}: {refusal.Message}"));
                 }
             }
 
-            values[^2] = name;
-            values[^1] = loadedAt;
-            counter.Rows++;
-            yield return values;
+            if (refused is null)
+            {
+                yield return (values, null);
+                continue;
+            }
+
+            foreach (var problem in refused)
+            {
+                yield return (null, problem);
+            }
         }
 
-        if (problems.Count > 0)
+        for (; told < problems.Count; told++)
         {
-            throw Refused(name, problems[0].Line, problems[0].Message);
+            yield return (null, new FileProblem(problems[told].Line, problems[told].Message));
         }
     }
 
@@ -846,21 +1606,81 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
 
     private static string Cells(int count) => count == 1 ? "1 cell" : $"{count} cells";
 
+    /// <summary>The files of a source as they are now, with what they are set against and where each is read from.</summary>
+    /// <param name="Connection">The connection the source's directory is under.</param>
+    /// <param name="CopiedBefore">The files the loads copied, each as it was then.</param>
+    /// <param name="Files">The files, by name in order.</param>
+    /// <param name="Paths">Where each file that is there is read from, by its name: where it arrived, or where it was moved to.</param>
+    private sealed record Listing(
+        DirectoryConnection Connection,
+        IReadOnlyList<DatasetFile> CopiedBefore,
+        IReadOnlyList<DatasetFile> Files,
+        IReadOnlyDictionary<string, string> Paths);
+
     /// <summary>
-    /// The files of a dataset, by name in order: those of a directory that its pattern takes,
-    /// set against the files its loads copied.
+    /// The files of a data source: those of its directory that its pattern takes, set against
+    /// the files its loads copied, and those its loads moved to the archive folder.
     /// </summary>
-    private static IReadOnlyList<DatasetFile> FilesOf(
-        FileSource definition, string directory, IReadOnlyList<DatasetFile> copied)
+    private async Task<Listing> ListAsync(
+        DataSource source, FileSource definition, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var connection = await FileSourceRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"Connection '{source.DirectoryConnectionId}', which data source '{source.Id}' is a directory of, no longer exists.");
+        var directory = directories.Resolve(connection, await NowAsync(source.Directory!, context, cancellationToken));
+        var copied = await CopiedAsync(source.Id, context, cancellationToken);
+
+        // Where the file of each name was moved to, as the host knows the place.
+        var archived = new Dictionary<string, (string Relative, string Path)>(StringComparer.Ordinal);
+        if (await FileSourceRegistry.KeepsFoldersAsync(sql, context, cancellationToken))
+        {
+            var moved = await ReadAllAsync(
+                FileSourceRegistry.ArchivedFiles, FileSourceRegistry.DatasetIs(source.Id, source.Id), [], context, cancellationToken);
+            foreach (var (name, folder, archivedName) in moved.Select(FileSourceRegistry.ToArchived))
+            {
+                try
+                {
+                    archived[name] = (
+                        folder.Length == 0 ? archivedName : $"{folder}/{archivedName}",
+                        Path.Combine(directories.Resolve(connection, folder), archivedName));
+                }
+                catch (Exception refused) when (refused is InvalidOperationException or ArgumentException)
+                {
+                    // A folder that may no longer be read holds nothing that is read.
+                }
+            }
+        }
+
+        var (files, paths) = FilesOf(definition, directory, copied, archived, Now());
+        return new(connection, copied, files, paths);
+    }
+
+    /// <summary>
+    /// The files of a dataset, by name in order, and where each that is there is read from:
+    /// those of a directory that its pattern takes, set against the files its loads copied,
+    /// and the copied ones that were moved to the archive folder and are there.
+    /// </summary>
+    private static (IReadOnlyList<DatasetFile> Files, IReadOnlyDictionary<string, string> Paths) FilesOf(
+        FileSource definition,
+        string directory,
+        IReadOnlyList<DatasetFile> copied,
+        IReadOnlyDictionary<string, (string Relative, string Path)> archived,
+        DateTimeOffset now)
     {
         var copiedAs = copied.ToDictionary(file => file.Name, StringComparer.Ordinal);
         var files = new List<DatasetFile>();
+        var paths = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var file in AllowedDirectories.FilesIn(directory).Where(file => definition.Takes(file.Name)))
         {
+            paths[file.Name] = file.FullName;
             var modifiedAt = ModifiedAt(file);
+
+            // A source that moves its files leaves one alone that may still be being written.
+            var isArriving = definition.Folders.Any && now - modifiedAt < FileSource.SettleTime;
             if (!copiedAs.Remove(file.Name, out var before))
             {
-                files.Add(new DatasetFile(file.Name, DatasetFileState.New, file.Length, modifiedAt, null, null, null));
+                files.Add(new DatasetFile(
+                    file.Name, isArriving ? DatasetFileState.Arriving : DatasetFileState.New, file.Length, modifiedAt, null, null, null));
             }
             else if (before.Size == file.Length && before.ModifiedAt == modifiedAt)
             {
@@ -868,12 +1688,29 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
             }
             else
             {
-                files.Add(before with { State = DatasetFileState.Changed, Size = file.Length, ModifiedAt = modifiedAt });
+                files.Add(before with
+                {
+                    State = isArriving ? DatasetFileState.Arriving : DatasetFileState.Changed,
+                    Size = file.Length,
+                    ModifiedAt = modifiedAt,
+                });
             }
         }
 
-        files.AddRange(copiedAs.Values.Select(gone => gone with { State = DatasetFileState.Gone }));
-        return files.OrderBy(file => file.Name, StringComparer.Ordinal).ToArray();
+        foreach (var absent in copiedAs.Values)
+        {
+            if (archived.TryGetValue(absent.Name, out var place) && File.Exists(place.Path))
+            {
+                paths[absent.Name] = place.Path;
+                files.Add(absent with { ArchivedAs = place.Relative });
+            }
+            else
+            {
+                files.Add(absent with { State = DatasetFileState.Gone });
+            }
+        }
+
+        return (files.OrderBy(file => file.Name, StringComparer.Ordinal).ToArray(), paths);
     }
 
     /// <summary>The files the loads of a data source of files copied, each as it was then.</summary>
@@ -891,14 +1728,21 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
     private async Task<IReadOnlyList<(string SourceId, string Pattern)>> PatternsInAsync(
         string connectionId, string directory, SqlContext? context, CancellationToken cancellationToken)
     {
-        var readers = (await ReadAllAsync(
-                FileSourceRegistry.SourceDirectories, FileSourceRegistry.OnConnection(connectionId), [], context, cancellationToken))
-            .Select(FileSourceRegistry.ToSourceDirectory)
-            .Where(each => string.Equals(each.Directory, directory, StringComparison.OrdinalIgnoreCase))
-            .Select(each => each.SourceId)
-            .Order(StringComparer.Ordinal);
+        // Two sources read one directory when their directories are one as they are now, whatever variable each names.
+        var readers = new List<string>();
+        foreach (var each in (await ReadAllAsync(
+                     FileSourceRegistry.SourceDirectories, FileSourceRegistry.OnConnection(connectionId), [], context, cancellationToken))
+                 .Select(FileSourceRegistry.ToSourceDirectory))
+        {
+            if (string.Equals(
+                    await AsItIsNowAsync(each.Directory, context, cancellationToken), directory, StringComparison.OrdinalIgnoreCase))
+            {
+                readers.Add(each.SourceId);
+            }
+        }
+
         var patterns = new List<(string SourceId, string Pattern)>();
-        foreach (var sourceId in readers)
+        foreach (var sourceId in readers.Order(StringComparer.Ordinal))
         {
             patterns.AddRange(
                 (await ReadAllAsync(
@@ -917,7 +1761,7 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
         await FileSourceRegistry.RequireAsync(sql, context, cancellationToken);
         var connection = await FileSourceRegistry.FindConnectionAsync(sql, connectionId, context, cancellationToken)
             ?? throw new InvalidOperationException($"Connection '{connectionId}' does not exist.");
-        return directories.Resolve(connection, directory);
+        return directories.Resolve(connection, await NowAsync(directory, context, cancellationToken));
     }
 
     /// <summary>How a message names the directory of a data source.</summary>
@@ -948,7 +1792,7 @@ public sealed class FileSourceController(ISqlDbController sql, AllowedDirectorie
         var connection = await FileSourceRegistry.FindConnectionAsync(sql, source.DirectoryConnectionId!, context, cancellationToken)
             ?? throw new InvalidOperationException(
                 $"Connection '{source.DirectoryConnectionId}', which data source '{source.Id}' is a directory of, no longer exists.");
-        return directories.Resolve(connection, source.Directory!);
+        return directories.Resolve(connection, await NowAsync(source.Directory!, context, cancellationToken));
     }
 
     /// <summary>

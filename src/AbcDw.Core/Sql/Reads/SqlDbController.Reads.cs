@@ -212,6 +212,43 @@ public abstract partial class SqlDbController
     /// </summary>
     protected virtual string ChecksOnceSql => "";
 
+    /// <summary>
+    /// What cuts a page from rows that are in the order of their numbers, as what follows the
+    /// <c>ORDER BY</c> of those rows: the rows after so many, one more than the most that are
+    /// returned. It is how the page is cut where it is cut first. Written so, an engine knows
+    /// how few rows are left for what is joined to them, which a range of row numbers does
+    /// not tell it.
+    /// </summary>
+    /// <param name="offset">The name of the value that says how many rows are skipped, without a prefix.</param>
+    /// <param name="limit">The name of the value that says the most rows that are returned, without a prefix.</param>
+    protected abstract string PageCutSql(string offset, string limit);
+
+    /// <summary>
+    /// How a read that cuts its page first works out what the rows of other relations come to
+    /// for the rows of the page.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// False: the page is named once, and each set of groups is made only of the rows that
+    /// belong to a row the page holds. That suits an engine that works a set of rows named so
+    /// out once, and that chooses by itself how it finds the rows of the groups: by an index
+    /// where there is one, and by reading the relation once where there is none.
+    /// </para>
+    /// <para>
+    /// True: each set of groups is worked out for the row it is joined to. That suits an
+    /// engine that puts a named set of rows into every place that names it, and that turns
+    /// what is worked out row by row back into a join where it judges that cheaper.
+    /// </para>
+    /// <para>
+    /// Each engine is given the one way that was never slower than numbering every row with
+    /// everything joined to it, measured with and without indexes on the columns that name
+    /// another row. The other way took twenty-seven times as long on PostgreSQL where such an
+    /// index was missing, and over three times as long on SQL Server for a page far down a
+    /// large table.
+    /// </para>
+    /// </remarks>
+    protected virtual bool ReadsGroupsPerRow => false;
+
     private async Task<SqlReadResult> ReadPageAsync(ReadQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query.Read);
@@ -318,6 +355,18 @@ public abstract partial class SqlDbController
 
         var aliases = AliasesOf(read.From, read.Joins);
 
+        // The names of what a row is required to find something of: a row is certain to have what is joined under them.
+        static HashSet<string> CertainOf(IEnumerable<SqlReadJoin> joined) =>
+            joined.Where(join => join.IsRequired).Select(join => join.To.Alias).ToHashSet(StringComparer.Ordinal);
+
+        var certain = CertainOf(read.Joins);
+
+        // How the rows that are being written are narrowed to the rows of the page, where the page is cut first:
+        // what they are read from, the name they are read under, and the condition that leaves the ones that belong
+        // to a row of the page, which the rows of the page themselves have none of. Null where rows are read
+        // whole: everywhere in a read that does not cut its page first, and in rows that are read beside a read.
+        (string Source, string Alias, string? Where)? narrowed = null;
+
         // The values that hold what a text is searched for, by what is looked for.
         var patterns = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -373,7 +422,8 @@ public abstract partial class SqlDbController
         // rows: the columns of it that are named, each rank beside them, and what they hand on.
         // One whose rows are grouped is read from the groups: what they are grouped by, and what
         // each group comes to.
-        string Named(SqlReadSource source)
+        string Named(
+            SqlReadSource source, bool isRequired = false, string? also = null, (string Source, string Alias, string? Where)? below = null)
         {
             if (source.Ranked is null && source.Grouped is null)
             {
@@ -415,7 +465,8 @@ public abstract partial class SqlDbController
                 throw new ArgumentException($"The rows of '{source.Alias}' are grouped by columns of their own relation, one at least.");
             }
 
-            if (grouped.Aggregates.Count == 0)
+            // Groups a row is required to find one of may give nothing but what they are grouped by: that there is one is what is asked.
+            if (grouped.Aggregates.Count == 0 && !isRequired)
             {
                 throw new ArgumentException($"The rows of '{source.Alias}' are said to be grouped, and nothing is worked out from the groups.");
             }
@@ -436,13 +487,61 @@ public abstract partial class SqlDbController
                 () => string.Join(
                     ",\n       ",
                     grouped.By.Select(By).Concat(grouped.Aggregates.Select((aggregate, at) => $"{AggregateSql(aggregate)} AS {given[at]}"))),
-                () => string.Join(", ", grouped.By.Select(column => Grouping(column))));
+                () => string.Join(", ", grouped.By.Select(column => Grouping(column))),
+                also,
+                below);
             return $"(\n{Indented(groups)}\n) AS {source.Alias}";
         }
 
-        // What is joined to the rows read so far. A join keeps every row. What is joined as rows of its own is set in under the join.
-        string JoinSql(SqlReadJoin join) =>
-            $"\n    LEFT JOIN {Named(join.To).Replace("\n", "\n    ", StringComparison.Ordinal)} ON {Condition(join.On)}";
+        // What is joined to the rows read so far. A join keeps every row, unless a row is required to find something in
+        // it. What is joined as rows of its own is set in under the join.
+        string JoinSql(SqlReadJoin join)
+        {
+            static string Set(string how, string named, string? on) =>
+                $"\n    {how} {named.Replace("\n", "\n    ", StringComparison.Ordinal)}{(on is null ? "" : $" ON {on}")}";
+
+            if (join.To.Grouped is not { } grouped || narrowed is not { } above)
+            {
+                return Set(join.IsRequired ? "JOIN" : "LEFT JOIN", Named(join.To, join.IsRequired), Condition(join.On));
+            }
+
+            // The page is cut first, and the rows these groups are joined to are rows of the page, or belong to one.
+            if (ReadsGroupsPerRow)
+            {
+                // The groups are worked out for the row they are joined to: what sets them against the row is what
+                // narrows the rows they are made from, and nothing is left to join them on.
+                var ofTheRow = Condition(join.On);
+                return Set(
+                    join.IsRequired ? "CROSS APPLY" : "OUTER APPLY",
+                    Named(
+                        join.To,
+                        join.IsRequired,
+                        join.On is SqlReadLogic { Operator: SqlReadLogicOperator.Or, Operands.Count: > 1 } ? $"({ofTheRow})" : ofTheRow,
+                        (Quote(join.To.Relation), join.To.Alias, null)),
+                    null);
+            }
+
+            // The groups are made only of the rows that belong to a row of those above, where the join sets one column
+            // the rows are grouped by against one column of the rows above and asks nothing else: any other join is
+            // left as it is, which is right and reads the relation whole. A row that belongs to no row above is in
+            // no group that is joined, so leaving it out changes no value. Two columns the database compares by two
+            // rules are not set against each other as they stand, so rows joined by such columns are left whole too.
+            (SqlReadColumn By, SqlReadColumn Of)? key = join.On switch
+            {
+                SqlReadComparison { Operator: SqlReadComparisonOperator.Equal, Left: SqlReadColumn one, Right: SqlReadColumn other }
+                    when one.Alias == join.To.Alias && other.Alias == above.Alias => (one, other),
+                SqlReadComparison { Operator: SqlReadComparisonOperator.Equal, Left: SqlReadColumn one, Right: SqlReadColumn other }
+                    when other.Alias == join.To.Alias && one.Alias == above.Alias => (other, one),
+                _ => null,
+            };
+            var ofThePage = key is (var by, var of) && grouped.By.Any(each => each.Column == by.Column) && !HaveTwoRules(by, of)
+                ? $"{Column(by)} IN (SELECT {Column(of)} FROM {above.Source} AS {above.Alias}{(above.Where is null ? "" : $" WHERE {above.Where}")})"
+                : null;
+            return Set(
+                join.IsRequired ? "JOIN" : "LEFT JOIN",
+                Named(join.To, join.IsRequired, ofThePage, ofThePage is null ? null : (Quote(join.To.Relation), join.To.Alias, ofThePage)),
+                Condition(join.On));
+        }
 
         // Which of so many groups a row falls in. Rows with the same value keep one order, that
         // of what tells them apart. A row with nothing to be ranked by has no rank, and is kept
@@ -526,8 +625,11 @@ public abstract partial class SqlDbController
                         }
 
                         // Where the groups are of something the row is joined to, a row that found nothing of it has
-                        // no count either: none is what there are of something that is there.
-                        return given.Owner is { } owner ? $"CASE WHEN {Value(owner)} IS NOT NULL THEN COALESCE({name}, 0) END" : $"COALESCE({name}, 0)";
+                        // no count either: none is what there are of something that is there. A row that is required
+                        // to find a group has one, and its count as the group gives it.
+                        return given.Owner is { } owner ? $"CASE WHEN {Value(owner)} IS NOT NULL THEN COALESCE({name}, 0) END"
+                            : certain.Contains(given.Alias) ? name
+                            : $"COALESCE({name}, 0)";
                     }
 
                     // Or from rows that are ranked, which read it where they were ranked and hand it on.
@@ -638,25 +740,57 @@ public abstract partial class SqlDbController
         // Any other is compared through the expression that does, which both sides then are.
         static bool IsText(SqlReadExpression expression) => expression.Kind == SqlDataKind.String;
         static bool IsExact(SqlReadExpression expression) => expression is SqlReadColumn { ComparesExactly: true };
+
+        // Two columns of text are set against each other as they stand only where the database has one rule to
+        // compare both by: an engine may refuse to choose between two. Where the rule of either is not known, they
+        // are taken to have one where the database compares both exactly, and not otherwise.
+        static bool HaveOneRule(SqlReadExpression one, SqlReadExpression other) =>
+            one is SqlReadColumn { Collation: { } first } && other is SqlReadColumn { Collation: { } second } && first == second;
+        static bool HaveTwoRules(SqlReadExpression one, SqlReadExpression other) =>
+            one is SqlReadColumn { Collation: { } first } && other is SqlReadColumn { Collation: { } second } && first != second;
         static bool AreExact(SqlReadExpression one, SqlReadExpression other) =>
-            (IsExact(one) && (IsExact(other) || other is SqlReadParameter)) || (IsExact(other) && one is SqlReadParameter);
+            (IsExact(one) && IsExact(other) && !HaveTwoRules(one, other))
+            || (IsExact(one) && other is SqlReadParameter)
+            || (IsExact(other) && one is SqlReadParameter);
         string Grouping(SqlReadExpression expression) =>
             IsText(expression) && !IsExact(expression) ? CheckTextSql(Value(expression)) : Value(expression);
 
         // The rows of something read beside the read, written under their own names, and grouped where they are.
-        string Rows(SqlReadRows rows, Func<string> selected, Func<string>? groupedBy = null)
+        // What narrows the rows to those that belong to a row of the page, where there is such a thing, stands before
+        // the condition the rows have themselves, and what is joined inside them is narrowed as the caller says.
+        string Rows(
+            SqlReadRows rows,
+            Func<string> selected,
+            Func<string>? groupedBy = null,
+            string? also = null,
+            (string Source, string Alias, string? Where)? below = null)
         {
-            var ofTheRead = aliases;
+            var (ofTheRead, certainOfTheRead, narrowedOfTheRead) = (aliases, certain, narrowed);
             aliases = AliasesOf(rows.From, rows.Joins);
+            certain = CertainOf(rows.Joins);
+            narrowed = below;
             try
             {
                 var joined = string.Concat(rows.Joins.Select(JoinSql));
-                return $"SELECT {selected()}\nFROM {Named(rows.From)}{joined}{(rows.Where is null ? "" : $"\nWHERE {Condition(rows.Where)}")}" +
+                string Where()
+                {
+                    if (rows.Where is null)
+                    {
+                        return also is null ? "" : $"\nWHERE {also}";
+                    }
+
+                    var own = Condition(rows.Where);
+                    return also is null ? $"\nWHERE {own}"
+                        : rows.Where is SqlReadLogic { Operator: SqlReadLogicOperator.Or, Operands.Count: > 1 } ? $"\nWHERE {also} AND ({own})"
+                        : $"\nWHERE {also} AND {own}";
+                }
+
+                return $"SELECT {selected()}\nFROM {Named(rows.From)}{joined}{Where()}" +
                        (groupedBy is null ? "" : $"\nGROUP BY {groupedBy()}");
             }
             finally
             {
-                aliases = ofTheRead;
+                (aliases, certain, narrowed) = (ofTheRead, certainOfTheRead, narrowedOfTheRead);
             }
         }
 
@@ -722,21 +856,17 @@ public abstract partial class SqlDbController
                     // What is exactly equal is also equal as the column itself compares, which
                     // is the comparison an index on the column answers. Asking for both finds
                     // the same rows and lets such an index find them, where the exact
-                    // comparison alone reads every row.
-                    return comparison is
+                    // comparison alone reads every row. A column is set so against a value,
+                    // and against another column where the database compares both by one rule:
+                    // that is how a row finds what it is joined to by a key that is a text.
+                    var asItStandsToo = comparison.Operator is SqlReadComparisonOperator.Equal && comparison switch
                     {
-                        Operator: SqlReadComparisonOperator.Equal,
-                        Left: SqlReadColumn { IsFixedWidth: false },
-                        Right: SqlReadParameter,
-                    }
-                    or
-                    {
-                        Operator: SqlReadComparisonOperator.Equal,
-                        Left: SqlReadParameter,
-                        Right: SqlReadColumn { IsFixedWidth: false },
-                    }
-                        ? $"{plain} AND {exact}"
-                        : exact;
+                        { Left: SqlReadColumn { IsFixedWidth: false }, Right: SqlReadParameter } => true,
+                        { Left: SqlReadParameter, Right: SqlReadColumn { IsFixedWidth: false } } => true,
+                        { Left: SqlReadColumn { IsFixedWidth: false } one, Right: SqlReadColumn { IsFixedWidth: false } other } => HaveOneRule(one, other),
+                        _ => false,
+                    };
+                    return asItStandsToo ? $"{plain} AND {exact}" : exact;
 
                 case SqlReadTextSearch search:
                     if (!IsText(search.Text))
@@ -760,7 +890,7 @@ public abstract partial class SqlDbController
                     return $"{Value(nothing.Value)} IS NULL";
 
                 case SqlReadAmong among:
-                    var bothExact = !IsText(among.Value) || (IsExact(among.Value) && IsExact(among.Of));
+                    var bothExact = !IsText(among.Value) || (IsExact(among.Value) && IsExact(among.Of) && !HaveTwoRules(among.Value, among.Of));
                     var sought = bothExact ? Value(among.Value) : CheckTextSql(Value(among.Value));
                     return $"{sought} IN ({OnOneLine(Rows(among.In, () => bothExact ? Value(among.Of) : CheckTextSql(Value(among.Of))))})";
 
@@ -817,7 +947,38 @@ public abstract partial class SqlDbController
         }
 
         var kinds = read.Outputs.Select(output => output.Kind).ToList();
+
+        // Whether something is worked out from the row of the relation alone: its own columns and values sent with
+        // the read, calculated with, compared, or looked for among the values of other rows, and nothing of what is
+        // joined to the row.
+        bool IsOfTheRow(SqlReadExpression? expression) => expression switch
+        {
+            null or SqlReadParameter => true,
+            SqlReadColumn column => column.Alias == read.From.Alias,
+            SqlReadArithmetic calculation => IsOfTheRow(calculation.Left) && IsOfTheRow(calculation.Right),
+            SqlReadComparison comparison => IsOfTheRow(comparison.Left) && IsOfTheRow(comparison.Right),
+            SqlReadLogic logic => logic.Operands.All(IsOfTheRow),
+            SqlReadTextSearch search => IsOfTheRow(search.Text),
+            SqlReadIsNothing nothing => IsOfTheRow(nothing.Value),
+            SqlReadDatePart part => IsOfTheRow(part.Of),
+            SqlReadAmong among => IsOfTheRow(among.Value),
+            _ => false,
+        };
+
+        // The page is cut first where that changes no row and no order: the rows are not grouped or ranked, which
+        // rows there are and in what order is told by the relation's own columns alone, no row is required to find
+        // something of what is joined, and something joined is worked out from groups, which is what the cut spares.
+        // What the groups come to is then worked out for the rows of the page and for no others. Any other read
+        // numbers its rows with everything joined to them, and cuts the page from those.
+        var pageFirst = read.GroupBy is null
+            && read.From is { Ranked: null, Grouped: null }
+            && read.Joins.Any(join => join.To.Grouped is not null)
+            && !read.Joins.Any(join => join.IsRequired)
+            && IsOfTheRow(read.Where)
+            && read.OrderBy.All(term => term.Output >= 0 && term.Output < read.Outputs.Count && IsOfTheRow(read.Outputs[term.Output]));
+        narrowed = pageFirst ? ("page", read.From.Alias, null) : null;
         var joins = string.Concat(read.Joins.Select(JoinSql));
+        narrowed = null;
         var where = read.Where is null ? "" : $"\nWHERE {Condition(read.Where)}";
         var from = $"{Named(read.From)}{joins}{where}";
         List<string> outputs;
@@ -958,12 +1119,111 @@ public abstract partial class SqlDbController
         values.Add(new SqlParameterValue(offset, SqlDataKind.Int64, query.Offset));
         var limit = $"p{values.Count}";
         values.Add(new SqlParameterValue(limit, SqlDataKind.Int64, (long)query.Limit));
-        var page = $"r.n > @{offset} AND r.n <= @{offset} + @{limit} + 1";
-        var numbered =
-            $"SELECT ROW_NUMBER() OVER {(order.Count > 0 ? $"(ORDER BY {string.Join(", ", order)})" : NoOrderSql)} AS n,\n       " +
-            (query.CountsRows ? $"{CountSql("*")} OVER () AS t,\n       " : "") +
-            string.Join(",\n       ", outputs.Select((output, at) => $"{output} AS c{at.ToString(CultureInfo.InvariantCulture)}")) +
-            $"\nFROM {from}";
+        var numbering = $"ROW_NUMBER() OVER {(order.Count > 0 ? $"(ORDER BY {string.Join(", ", order)})" : NoOrderSql)}";
+        var shown = outputs.Select((output, at) => $"{output} AS c{at.ToString(CultureInfo.InvariantCulture)}");
+        string? page;
+        string numbered;
+        if (pageFirst)
+        {
+            // The rows of the relation are numbered and the page is cut from them before anything is joined. The page
+            // holds the number of each row, how many rows there are in all where that is asked, and the columns of
+            // the relation that are read outside it: in what is returned, and in what sets what is joined against a
+            // row. It is read under the name the relation has, so everything outside reads a row of the page as it
+            // would a row of the relation.
+            var columns = new List<SqlColumnName>();
+            void Read(SqlReadExpression? expression)
+            {
+                switch (expression)
+                {
+                    case SqlReadColumn column when column.Alias == read.From.Alias && !columns.Contains(column.Column):
+                        columns.Add(column.Column);
+                        break;
+                    case SqlReadArithmetic calculation:
+                        Read(calculation.Left);
+                        Read(calculation.Right);
+                        break;
+                    case SqlReadComparison comparison:
+                        Read(comparison.Left);
+                        Read(comparison.Right);
+                        break;
+                    case SqlReadLogic logic:
+                        foreach (var operand in logic.Operands)
+                        {
+                            Read(operand);
+                        }
+
+                        break;
+                    case SqlReadTextSearch search:
+                        Read(search.Text);
+                        break;
+                    case SqlReadIsNothing nothing:
+                        Read(nothing.Value);
+                        break;
+                    case SqlReadDatePart part:
+                        Read(part.Of);
+                        break;
+                    case SqlReadAmong among:
+                        Read(among.Value);
+                        break;
+                    case SqlReadGroupedValue given:
+                        Read(given.Owner);
+                        break;
+                }
+            }
+
+            foreach (var output in read.Outputs)
+            {
+                Read(output);
+            }
+
+            foreach (var join in read.Joins)
+            {
+                Read(join.On);
+            }
+
+            // The number and the count have names no column of the page has.
+            string Free(string name)
+            {
+                while (columns.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    name += name[0];
+                }
+
+                return name;
+            }
+
+            var (alias, number, total) = (read.From.Alias, Free("n"), Free("t"));
+            var rows =
+                "SELECT " +
+                string.Join(
+                    ",\n       ",
+                    columns.Select(column => $"{alias}.{Quote(column)}")
+                        .Prepend(query.CountsRows ? $"{CountSql("*")} OVER () AS {total}" : null)
+                        .Prepend($"{numbering} AS {number}")
+                        .OfType<string>()) +
+                $"\nFROM {Named(read.From)}{where}\nORDER BY {number}\n{PageCutSql(offset, limit)}";
+            var returnedOfThePage =
+                "SELECT " +
+                string.Join(
+                    ",\n       ",
+                    shown.Prepend(query.CountsRows ? $"{alias}.{total}{(total == "t" ? "" : " AS t")}" : null)
+                        .Prepend($"{alias}.{number}{(number == "n" ? "" : " AS n")}")
+                        .OfType<string>());
+            page = null;
+            numbered = ReadsGroupsPerRow
+                ? $"{returnedOfThePage}\nFROM (\n{Indented(rows)}\n) AS {alias}{joins}"
+                : $"WITH page AS (\n{Indented(rows)}\n)\n{returnedOfThePage}\nFROM page AS {alias}{joins}";
+        }
+        else
+        {
+            page = $"r.n > @{offset} AND r.n <= @{offset} + @{limit} + 1";
+            numbered =
+                $"SELECT {numbering} AS n,\n       " +
+                (query.CountsRows ? $"{CountSql("*")} OVER () AS t,\n       " : "") +
+                string.Join(",\n       ", shown) +
+                $"\nFROM {from}";
+        }
+
         var counts = Enumerable.Range(0, checks.Count).Select(at => $"k{at.ToString(CultureInfo.InvariantCulture)}").ToList();
         var returned = string.Join(
             ", ",
@@ -973,15 +1233,24 @@ public abstract partial class SqlDbController
                 .Concat(kinds.Select((kind, at) =>
                     ReadAsKindSql($"r.c{at.ToString(CultureInfo.InvariantCulture)}", kind, HasTenPlaces(read.Outputs[at])))));
 
-        // With nothing to check, the rows are numbered and the page is cut from them. With
+        // With nothing to check, the rows are numbered and the page is cut from them, unless it was cut first. With
         // checks, the one row of k holds each of them, and the rows are joined to it only
         // where every one is nothing: what does not hold gives back that row alone.
         var sql = checks.Count == 0
-            ? $"SELECT {returned}\nFROM (\n{Indented(numbered)}\n) AS r\nWHERE {page}\nORDER BY r.n"
+            ? $"SELECT {returned}\nFROM (\n{Indented(numbered)}\n) AS r{(page is null ? "" : $"\nWHERE {page}")}\nORDER BY r.n"
             : $"SELECT {returned}\nFROM (\n{Indented($"SELECT {string.Join(",\n       ", checks)}{ChecksOnceSql}")}\n) AS k\n" +
-              $"LEFT JOIN (\n{Indented(numbered)}\n) AS r ON {string.Concat(counts.Select(count => $"k.{count} = 0 AND "))}{page}\nORDER BY r.n";
+              $"LEFT JOIN (\n{Indented(numbered)}\n) AS r ON {string.Join(" AND ", counts.Select(count => $"k.{count} = 0").Concat(page is null ? [] : new[] { page }))}\nORDER BY r.n";
+
+        // A read that counts all its rows tells the engine so where every row is read with what is joined to it. Where
+        // the page was cut first the count is of the rows of the relation alone, and what is joined is joined to the page.
         return new SqlReadStatement(
-            query.CountsRows ? sql + CountedReadEndSql : sql, values, query.KeyChecks.Count, query.RowsRequired.Count, kinds, query.RunAs, query.CountsRows);
+            query.CountsRows && !pageFirst ? sql + CountedReadEndSql : sql,
+            values,
+            query.KeyChecks.Count,
+            query.RowsRequired.Count,
+            kinds,
+            query.RunAs,
+            query.CountsRows);
     }
 
     /// <summary>

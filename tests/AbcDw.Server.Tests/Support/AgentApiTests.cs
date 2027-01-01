@@ -69,14 +69,14 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
     protected static readonly string[] FileReadingTools =
     [
         "directory_connection_list", "directory_connection_state", "directories_allowed", "directory_contents",
-        "directory_file_preview", "file_source_files", "file_source_loads",
+        "directory_file_preview", "file_source_files", "file_source_check", "file_source_loads",
     ];
 
     /// <summary>The tools for files that change something, in the order they are listed.</summary>
     protected static readonly string[] FileChangingTools =
     [
         "directory_connection_create", "directory_connection_change", "directory_connection_drop", "file_source_create",
-        "file_source_load_start",
+        "file_source_folders_change", "file_source_load_start",
     ];
 
     /// <summary>The tools for transformations and refreshes that read, which every role has.</summary>
@@ -86,7 +86,7 @@ public abstract class AgentApiTests(ApiFixture api) : ApiTests(api), IDisposable
         "transformation_revisions", "transformation_changes", "transformation_rows", "transformation_executions",
         "refresh_list", "refresh_get", "refresh_schedule_list", "refresh_schedule_get", "refresh_schedule_times",
         "transformation_graph_of_dataset", "transformation_graph_of_source", "transformation_graph_of_reference",
-        "transformation_tag_list",
+        "transformation_tag_list", "environment_variable_list",
     ];
 
     /// <summary>The tools that carry SQL to look at or to try, which change nothing and take an engineer.</summary>

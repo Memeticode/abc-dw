@@ -33,6 +33,7 @@ import { FormatSqlButton } from '../../components/FormatSqlButton'
 import type { SqlEditorTable } from '../../components/SqlEditor'
 import { ChevronLeftIcon } from '../../components/icons'
 import { ValueCell } from '../referenceData/ValueField'
+import { EnvironmentVariablesHint } from './EnvironmentVariablesHint'
 import { validationPathOf, validationsPathOf } from './paths'
 import { useValidationsChanged } from './useValidationsChanged'
 import { levelText, returnedText } from './validationText'
@@ -308,6 +309,7 @@ function Editor({ transformation, existing }: { transformation: Transformation; 
               validation passes unless the SQL adds <span className="mono">OR MAX(ordered_on) IS NULL</span>.
             </p>
           )}
+          <EnvironmentVariablesHint />
           {look.isError && <ErrorNote error={look.error} />}
         </div>
 

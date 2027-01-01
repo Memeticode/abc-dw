@@ -21,6 +21,7 @@ namespace AbcDw.Server;
 /// <item><term>GET /reports/{id}/history</term><description>Its history, the latest entry first.</description></item>
 /// <item><term>POST /reports/describe</term><description>Checks a definition that is not saved, and saves nothing.</description></item>
 /// <item><term>POST /reports/pages</term><description>Reads one page of the rows of a node of a query, of a kept report at the revision it was read at, or of a definition that is not saved.</description></item>
+/// <item><term>POST /reports/options</term><description>Reads one page of what can be chosen of a selection the report declares: the keys of the entities of its population, each with what stands for it.</description></item>
 /// </list>
 /// <para>
 /// A report travels as <see cref="ReportDocument"/> writes it. A change says the revision it
@@ -42,18 +43,27 @@ namespace AbcDw.Server;
 /// <c>requested</c>, and the one the report is at as <c>latest</c>.
 /// </para>
 /// <para>
-/// A report can declare a parameter that whoever reads it sets, such as a period. What is
-/// set travels with each page request as <c>values</c>, by the ID of the parameter, and is
-/// never kept. <see cref="ReportDefinition.ContextOf"/> makes of it what the query is asked
-/// under, on top of what the host narrows the page by, for a kept report and for one that is
-/// not saved alike. Values that are not written as values, or are not of the report, are
-/// answered 400 with <c>errors</c>, before anything is read. A query narrowed by a parameter
-/// whose binding no longer holds is answered 409 with the code <c>ParameterNotBound</c> and
-/// the <c>errors</c>, whether or not anything is set.
+/// A report can declare parameters that whoever reads it sets: a period, or some entities of
+/// a population chosen by their keys. What is set travels with each page request as
+/// <c>values</c>, by the ID of the parameter, and is never kept.
+/// <see cref="ReportDefinition.ContextOf"/> makes of it what the query is asked under, on top
+/// of what the host narrows the page by, for a kept report and for one that is not saved
+/// alike. Values that are not written as values, or are not of the report, are answered 400
+/// with <c>errors</c>, before anything is read. A query narrowed by a parameter whose binding
+/// no longer holds is answered 409 with the code <c>ParameterNotBound</c> and the
+/// <c>errors</c>, whether or not anything is set.
 /// </para>
 /// <para>
-/// Everyone who is signed in reads the reports, checks a definition, reads pages, and saves
-/// a report. Engineers remove one.
+/// What can be chosen of a selection is asked for with the report, as a page is, and with
+/// the ID of the selection as <c>parameter</c>, optionally with what was typed to find an
+/// entity as <c>search</c>. The answer is read from the data as a page is: as the consumer,
+/// under what the host narrows the person asking by. So it lists no entity a page of the
+/// report could not show them. A request names a selection the report declares and nothing
+/// else: not a population, a field, or a condition.
+/// </para>
+/// <para>
+/// Everyone who is signed in reads the reports, checks a definition, reads pages and
+/// options, and saves a report. Engineers remove one.
 /// </para>
 /// </remarks>
 internal static class ReportEndpoints
@@ -75,9 +85,10 @@ internal static class ReportEndpoints
         reports.MapDelete("/{id}", RemoveAsync);
         reports.MapGet("/{id}/history", GetHistoryAsync);
 
-        // These two change nothing, and carry too much to be asked for with a GET.
+        // These three change nothing, and carry too much to be asked for with a GET.
         reports.MapPost("/describe", DescribeAsync).WithMetadata(ApiAccess.Own);
         reports.MapPost("/pages", GetPageAsync).WithMetadata(ApiAccess.Own);
+        reports.MapPost("/options", GetOptionsAsync).WithMetadata(ApiAccess.Own);
     }
 
     private static JsonNode Json(string document) => JsonNode.Parse(document)!;
@@ -100,7 +111,14 @@ internal static class ReportEndpoints
         .ToArray());
 
     private static async Task<SemanticModel> ModelAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
-        (await new SemanticController(sql).GetAsync(ApiUser.Context(http), cancellationToken)).Model;
+        (await LayerAsync(http, sql, cancellationToken)).Model;
+
+    /// <summary>
+    /// The definitions and the mappings as they are now. A request that goes on to read rows reads them once, here, and
+    /// hands them to the read, which would otherwise read them again.
+    /// </summary>
+    private static Task<SemanticLayer> LayerAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken) =>
+        new SemanticController(sql).GetAsync(ApiUser.Context(http), cancellationToken);
 
     private static async Task<IResult> GetAllAsync(HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
     {
@@ -282,57 +300,10 @@ internal static class ReportEndpoints
             values = readValues;
         }
 
-        ReportDefinition report;
-        if (said.TryGetValue("report", out var kept))
+        var (report, refusal) = await ReportOfAsync(said, shape, ofOptions: false, http, sql, cancellationToken);
+        if (report is null)
         {
-            if (kept.ValueKind is not JsonValueKind.String)
-            {
-                return ApiErrors.BadRequest(shape);
-            }
-
-            if (!said.TryGetValue("revision", out var at) || at.ValueKind is not JsonValueKind.Number || !at.TryGetInt32(out var revision))
-            {
-                return ApiErrors.BadRequest(
-                    "A page of a kept report says the revision the report was read at, as 'revision', a whole number: the one " +
-                    "reading the report or listing the reports gave. Read the report first to learn it.");
-            }
-
-            // The report is read once, and the page is asked of what was read: never of a definition saved in between.
-            if (await new ReportController(sql).GetAsync(kept.GetString()!, ApiUser.Context(http), cancellationToken) is not { } found)
-            {
-                return ApiErrors.NotFound($"There is no report '{kept.GetString()}'.");
-            }
-
-            if (found.Revision != revision)
-            {
-                return Results.Problem(
-                    statusCode: StatusCodes.Status409Conflict,
-                    title: "The page could not be read",
-                    detail:
-                        $"Report '{found.Definition.Id}' is at revision {found.Revision}, and the page was asked of revision {revision}. " +
-                        "Read the report again, and ask for its pages from the top.",
-                    extensions: new Dictionary<string, object?>
-                    {
-                        ["code"] = RevisionChanged,
-                        ["report"] = found.Definition.Id,
-                        ["requested"] = revision,
-                        ["latest"] = found.Revision,
-                    });
-            }
-
-            report = found.Definition;
-        }
-        else if (said.ContainsKey("revision"))
-        {
-            return ApiErrors.BadRequest("A definition that is not saved has no revision: leave 'revision' out, which is said with 'report'.");
-        }
-        else if (ReportDocument.Read(said["definition"].GetRawText(), out var unread) is { } given)
-        {
-            report = given;
-        }
-        else
-        {
-            return NotValid("The definition is not written as a report is.", unread);
+            return refusal!;
         }
 
         if (report.Queries.FirstOrDefault(each => each.Id == queryId) is not { } query)
@@ -342,7 +313,8 @@ internal static class ReportEndpoints
 
         // What the host narrows the page by comes first and stays whole. What is set of the report's parameters is added to it
         // by the report, which is the same for a kept report, one that is not saved, and whoever asks.
-        var model = await ModelAsync(http, sql, cancellationToken);
+        var layer = await LayerAsync(http, sql, cancellationToken);
+        var model = layer.Model;
         var asked = report.ContextOf(queryId, values, Context(http), model);
         if (asked.ValueErrors.Count > 0)
         {
@@ -363,6 +335,7 @@ internal static class ReportEndpoints
         // The query says what kind of value each part of a row's identity is, which is how the rows sent back are read.
         var description = query.Query.Describe(model, asked.Context);
         var page = await new SemanticController(sql).ExecuteAsync(
+            layer,
             query.Query,
             asked.Context,
             new QueryPageRequest
@@ -389,6 +362,159 @@ internal static class ReportEndpoints
             title: "The page could not be read",
             detail: failure.Message,
             extensions: QueryPageJson.Write(failure, withPhysical: ApiUser.RoleOf(http.User) >= UserRole.Engineer));
+    }
+
+    /// <summary>
+    /// The report a request is about: the kept one it names, at the revision it says it was
+    /// read at, or the definition it carries. Or the answer that says why there is none.
+    /// </summary>
+    /// <param name="said">What the request says, by name: 'report' with 'revision', or 'definition'.</param>
+    /// <param name="shape">What a request of this kind is to say, for one that says something else.</param>
+    /// <param name="ofOptions">Whether what is asked for is the options of a selection, and not a page.</param>
+    private static async Task<(ReportDefinition? Report, IResult? Refusal)> ReportOfAsync(
+        Dictionary<string, JsonElement> said, string shape, bool ofOptions, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        if (said.TryGetValue("report", out var kept))
+        {
+            if (kept.ValueKind is not JsonValueKind.String)
+            {
+                return (null, ApiErrors.BadRequest(shape));
+            }
+
+            if (!said.TryGetValue("revision", out var at) || at.ValueKind is not JsonValueKind.Number || !at.TryGetInt32(out var revision))
+            {
+                return (null, ApiErrors.BadRequest(
+                    $"{(ofOptions ? "The options" : "A page")} of a kept report {(ofOptions ? "say" : "says")} the revision the report was read at, as 'revision', a whole number: the one " +
+                    "reading the report or listing the reports gave. Read the report first to learn it."));
+            }
+
+            // The report is read once, and what is asked is asked of what was read: never of a definition saved in between.
+            if (await new ReportController(sql).GetAsync(kept.GetString()!, ApiUser.Context(http), cancellationToken) is not { } found)
+            {
+                return (null, ApiErrors.NotFound($"There is no report '{kept.GetString()}'."));
+            }
+
+            if (found.Revision != revision)
+            {
+                return (null, Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: ofOptions ? "The options could not be read" : "The page could not be read",
+                    detail:
+                        $"Report '{found.Definition.Id}' is at revision {found.Revision}, and " +
+                        (ofOptions
+                            ? $"its options were asked of revision {revision}. Read the report again."
+                            : $"the page was asked of revision {revision}. Read the report again, and ask for its pages from the top."),
+                    extensions: new Dictionary<string, object?>
+                    {
+                        ["code"] = RevisionChanged,
+                        ["report"] = found.Definition.Id,
+                        ["requested"] = revision,
+                        ["latest"] = found.Revision,
+                    }));
+            }
+
+            return (found.Definition, null);
+        }
+
+        if (said.ContainsKey("revision"))
+        {
+            return (null, ApiErrors.BadRequest("A definition that is not saved has no revision: leave 'revision' out, which is said with 'report'."));
+        }
+
+        return ReportDocument.Read(said["definition"].GetRawText(), out var unread) is { } given
+            ? (given, null)
+            : (null, NotValid("The definition is not written as a report is.", unread));
+    }
+
+    private static async Task<IResult> GetOptionsAsync(JsonElement request, HttpContext http, ISqlDbController sql, CancellationToken cancellationToken)
+    {
+        const string shape =
+            "What can be chosen of a selection is asked for with 'report', the ID of a kept report, and 'revision', the revision it was read " +
+            "at, or with 'definition', a report that is not saved, and with 'parameter', the ID of a selection the report declares, and " +
+            "optionally 'search', what was typed to find an entity, 'offset', and 'limit'. Nothing else is taken: which entities there are " +
+            "to choose from is the report's to say, and not the request's.";
+        if (Said(request, "report", "revision", "definition", "parameter", "search", "offset", "limit") is not { } said
+            || said.ContainsKey("report") == said.ContainsKey("definition")
+            || Text(said, "parameter") is not { } parameter
+            || (said.TryGetValue("search", out var typed) && typed.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)))
+        {
+            return ApiErrors.BadRequest(shape);
+        }
+
+        var (report, refusal) = await ReportOfAsync(said, shape, ofOptions: true, http, sql, cancellationToken);
+        if (report is null)
+        {
+            return refusal!;
+        }
+
+        var layer = await LayerAsync(http, sql, cancellationToken);
+        if (report.OptionsOf(parameter, Text(said, "search"), layer.Model) is not { } options)
+        {
+            return (report.Parameters ?? []).Any(each => each?.Id == parameter)
+                ? ApiErrors.BadRequest(
+                    $"Parameter '{parameter}' of report '{report.Id}' is a period, which has nothing to choose from. Options are those of a selection.")
+                : ApiErrors.NotFound($"Report '{report.Id}' declares no parameter '{parameter}'.");
+        }
+
+        if (options.Errors.Count > 0)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "The options could not be read",
+                detail:
+                    $"Selection '{parameter}' of report '{report.Id}' does not hold against the semantic layer as it is now, so there is nothing " +
+                    "to choose from. To put it right, change the report.",
+                extensions: new Dictionary<string, object?> { ["code"] = ParameterNotBound, ["errors"] = Errors(options.Errors) });
+        }
+
+        var offset = Number(said, "offset") ?? 0;
+        var limit = (int)Math.Clamp(Number(said, "limit") ?? 50, int.MinValue, int.MaxValue);
+        var found = new JsonArray();
+        var hasMore = false;
+        if (options.Query is { } query)
+        {
+            // Asked as a page of the report is: as the consumer, under what the host narrows the person asking by.
+            var page = await new SemanticController(sql).ExecuteAsync(
+                layer, query, Context(http), new QueryPageRequest { Node = ReportOptions.Node, Offset = offset, Limit = limit }, ApiUser.Context(http), cancellationToken);
+            if (page.Failure is { } failure)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "The options could not be read",
+                    detail: failure.Message,
+                    extensions: QueryPageJson.Write(failure, withPhysical: ApiUser.RoleOf(http.User) >= UserRole.Engineer));
+            }
+
+            hasMore = page.HasMore;
+            foreach (var row in page.Rows)
+            {
+                // A key is written as it is given back in the values of a page: a text, or a whole number as a number.
+                var option = new JsonObject
+                {
+                    ["key"] = row.Values[ReportOptions.Key] switch
+                    {
+                        string text => JsonValue.Create(text),
+                        var number => JsonValue.Create(Convert.ToInt64(number, System.Globalization.CultureInfo.InvariantCulture)),
+                    },
+                };
+                if (options.HasLabel)
+                {
+                    option["label"] = SqlValueJson.ToJson(row.Values[ReportOptions.Label]);
+                }
+
+                found.Add(option);
+            }
+        }
+
+        return Results.Ok(new JsonObject
+        {
+            ["parameter"] = parameter,
+            ["population"] = options.Population,
+            ["options"] = found,
+            ["offset"] = offset,
+            ["limit"] = limit,
+            ["hasMore"] = hasMore,
+        });
     }
 
     /// <summary>

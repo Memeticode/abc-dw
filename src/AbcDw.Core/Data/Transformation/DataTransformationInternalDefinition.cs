@@ -34,6 +34,11 @@ public sealed class DataTransformationInternalDefinition
 
     /// <param name="transformation">The definition. It passes <see cref="DataTransformation.Check"/>.</param>
     /// <param name="dialect">The pieces of SQL text of the database engine the objects are for.</param>
+    /// <param name="values">
+    /// The environment variables the transformation's SQL names, whose values stand in its
+    /// views in place of the tags that name them. <see cref="EnvironmentValues.None"/> for SQL
+    /// that names none.
+    /// </param>
     /// <param name="afterCreate">
     /// The statements that the procedure that creates the table runs once the table is there:
     /// those that give it its constraints and indexes, and create the views of its validations.
@@ -46,11 +51,13 @@ public sealed class DataTransformationInternalDefinition
     public DataTransformationInternalDefinition(
         DataTransformation transformation,
         ISqlDialect dialect,
+        EnvironmentValues values,
         IReadOnlyList<string>? afterCreate = null,
         IReadOnlyList<string>? beforeDelete = null)
     {
         ArgumentNullException.ThrowIfNull(transformation);
         ArgumentNullException.ThrowIfNull(dialect);
+        ArgumentNullException.ThrowIfNull(values);
         var id = transformation.Id;
 
         // A merge key column always has a value, and a text column of the key gets the size a key
@@ -97,11 +104,16 @@ public sealed class DataTransformationInternalDefinition
         InputView = new SqlView
         {
             Name = InputViewOf(id),
-            Definition = transformation.FullSql.Trim(),
+            Definition = values.Apply(transformation.FullSql.Trim()),
             Owner = AbcDwRoles.Engineer,
         };
         IncrementalView = transformation.IncrementalSql is { } incrementalSql
-            ? new SqlView { Name = IncrementalViewOf(id), Definition = incrementalSql.Trim(), Owner = AbcDwRoles.Engineer }
+            ? new SqlView
+            {
+                Name = IncrementalViewOf(id),
+                Definition = values.Apply(incrementalSql.Trim()),
+                Owner = AbcDwRoles.Engineer,
+            }
             : null;
         CreateProcedure = new SqlProcedure
         {

@@ -66,6 +66,17 @@ public sealed record SqlReadColumn(string Alias, SqlColumnName Column, SqlDataKi
     public bool ComparesExactly { get; init; }
 
     /// <summary>
+    /// For text: what the database compares and orders the column by, as the engine tells one
+    /// such rule from another, or null where that is not known. Two columns that are known to
+    /// have the same are set against each other as they stand: in place of the exact
+    /// comparison where the database compares both exactly, and beside it where it does not,
+    /// since the comparison as it stands is the one an index on a column answers. Two that are
+    /// known to have different ones are compared exactly and in no other way, since an engine
+    /// may refuse to choose between two rules.
+    /// </summary>
+    public string? Collation { get; init; }
+
+    /// <summary>
     /// Whether a row can have nothing here. Where it cannot, an order by it needs nothing to
     /// put such rows last. True unless it is known not to.
     /// </summary>
@@ -373,7 +384,7 @@ public enum SqlReadAggregateFunction
 /// <see cref="SqlReadOnce"/> works a value out from.
 /// </summary>
 /// <param name="From">The relation the rows are read from.</param>
-/// <param name="Joins">What is joined to it. A join keeps every row.</param>
+/// <param name="Joins">What is joined to it. A join keeps every row, unless it is one a row is required to find something in.</param>
 /// <param name="Where">The condition a row meets, or null when every row does.</param>
 public sealed record SqlReadRows(SqlReadSource From, IReadOnlyList<SqlReadJoin> Joins, SqlReadExpression? Where);
 

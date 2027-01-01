@@ -1,0 +1,352 @@
+{
+  "purpose": "S5 acceptance data and expected results for Core and both SQL engines. This fixture uses compact test notation. It is independent of the saved report and query formats.",
+  "conventions": [
+    "Each case starts with data, then applies any replaceLineAmounts by line ID. Values are exact whole monetary units. Dates use YYYY-MM-DD.",
+    "The key of a filter in pathFilters is its ID. Each case names the filters in effect. Omitted restrictions mean none.",
+    "Field expressions use singular names for entity fields and plural names for collective fields. The relation columns hold keys. Customer.orders and Order.lines are reverse fields.",
+    "customerRows follow customerColumns. expansions maps each branch to the visible order IDs and their visible line IDs, including only retained customers. Each order belongs to the customer in data.orders.",
+    "totals are the values of a separate unsegmented Customers aggregate under the same context. An empty root has zero customers and null sums."
+  ],
+  "data": {
+    "products": [{"code": "W", "name": "Widget"}, {"code": "G", "name": "Gadget"}, {"code": "X", "name": "Gizmo"}],
+    "customers": [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}, {"id": 3, "name": "Charlie"}, {"id": 4, "name": "Dana"}],
+    "orders": [
+      {"id": 101, "customer": 1, "placed-on": "2026-11-05", "status": "open", "header-amount": 300},
+      {"id": 102, "customer": 1, "placed-on": "2026-12-01", "status": "paid", "header-amount": 300},
+      {"id": 103, "customer": 2, "placed-on": "2026-12-05", "status": "paid", "header-amount": 400},
+      {"id": 104, "customer": 3, "placed-on": "2026-12-01", "status": "open", "header-amount": 400}
+    ],
+    "lines": [
+      {"id": 1, "order": 101, "product": "W", "amount": 100},
+      {"id": 2, "order": 101, "product": "G", "amount": 200},
+      {"id": 3, "order": 102, "product": "G", "amount": 300},
+      {"id": 4, "order": 103, "product": "W", "amount": 150},
+      {"id": 5, "order": 103, "product": "X", "amount": 250},
+      {"id": 6, "order": 104, "product": "G", "amount": 400}
+    ]
+  },
+  "fieldExpressions": {
+    "order": {"is-open": "equals(status, \"open\")", "line-count": "lines.count()", "revenue": "lines.sum(amount)"},
+    "orders": {"open-orders": "members().where(is-open)", "total-revenue": "members().sum(revenue)"},
+    "customer": {
+      "open-orders": "orders.open-orders",
+      "large-orders": "orders.where(greater-than(line-count, 1))",
+      "order-count": "orders.count()",
+      "revenue": "orders.total-revenue",
+      "header-revenue": "orders.sum(header-amount)",
+      "open-count": "open-orders.count()",
+      "open-revenue": "open-orders.total-revenue",
+      "large-count": "large-orders.count()",
+      "large-revenue": "large-orders.total-revenue",
+      "inline-open-revenue": "orders.where(is-open).sum(revenue)"
+    },
+    "customers": {
+      "customer-count": "members().count()",
+      "total-revenue": "members().sum(revenue)",
+      "total-header-revenue": "members().sum(header-revenue)",
+      "total-open-revenue": "members().sum(open-revenue)",
+      "total-large-revenue": "members().sum(large-revenue)"
+    }
+  },
+  "pathFilters": {
+    "widget": {"through": ["orders", "lines"], "condition": "equals(product.code, \"W\")", "requireMatch": true},
+    "widget-optional": {"through": ["orders", "lines"], "condition": "equals(product.code, \"W\")", "requireMatch": false},
+    "widget-open": {"through": ["open-orders", "lines"], "condition": "equals(product.code, \"W\")", "requireMatch": false},
+    "widget-open-required": {"through": ["open-orders", "lines"], "condition": "equals(product.code, \"W\")", "requireMatch": true},
+    "widget-large": {"through": ["large-orders", "lines"], "condition": "equals(product.code, \"W\")", "requireMatch": false},
+    "widget-large-required": {"through": ["large-orders", "lines"], "condition": "equals(product.code, \"W\")", "requireMatch": true},
+    "gadget-open": {"through": ["open-orders", "lines"], "condition": "equals(product.code, \"G\")", "requireMatch": false},
+    "december": {
+      "through": ["orders"],
+      "condition": "and(greater-than-or-equals(placed-on, 2026-12-01), less-than-or-equals(placed-on, 2026-12-31))",
+      "requireMatch": true
+    },
+    "high-line": {"through": ["orders", "lines"], "condition": "greater-than-or-equals(amount, 200)", "requireMatch": true},
+    "widget-or-gadget": {
+      "through": ["orders", "lines"],
+      "condition": "or(equals(product.code, \"W\"), equals(product.code, \"G\"))",
+      "requireMatch": true
+    }
+  },
+  "customerColumns": [
+    "id",
+    "order-count",
+    "revenue",
+    "header-revenue",
+    "open-count",
+    "open-revenue",
+    "large-count",
+    "large-revenue",
+    "inline-open-revenue"
+  ],
+  "cases": [
+    {
+      "id": "baseline",
+      "apply": [],
+      "expected": {
+        "customerRows": [
+          [1, 2, 600, 600, 1, 300, 1, 300, 300],
+          [2, 1, 400, 400, 0, null, 1, 400, null],
+          [3, 1, 400, 400, 1, 400, 0, null, 400],
+          [4, 0, null, null, 0, null, 0, null, null]
+        ],
+        "expansions": {
+          "orders": {"101": [1, 2], "102": [3], "103": [4, 5], "104": [6]},
+          "open-orders": {"101": [1, 2], "104": [6]},
+          "large-orders": {"101": [1, 2], "103": [4, 5]}
+        },
+        "totals": {
+          "customer-count": 4,
+          "total-revenue": 1400,
+          "total-header-revenue": 1400,
+          "total-open-revenue": 700,
+          "total-large-revenue": 700
+        }
+      }
+    },
+    {
+      "id": "base-required",
+      "apply": ["widget"],
+      "expected": {
+        "customerRows": [[1, 1, 100, 300, 1, 100, 0, null, 100], [2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"101": [1], "103": [4]}, "open-orders": {"101": [1]}, "large-orders": {}},
+        "totals": {
+          "customer-count": 2,
+          "total-revenue": 250,
+          "total-header-revenue": 700,
+          "total-open-revenue": 100,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "base-optional",
+      "apply": ["widget-optional"],
+      "expected": {
+        "customerRows": [
+          [1, 1, 100, 300, 1, 100, 0, null, 100],
+          [2, 1, 150, 400, 0, null, 0, null, null],
+          [3, 0, null, null, 0, null, 0, null, null],
+          [4, 0, null, null, 0, null, 0, null, null]
+        ],
+        "expansions": {"orders": {"101": [1], "103": [4]}, "open-orders": {"101": [1]}, "large-orders": {}},
+        "totals": {
+          "customer-count": 4,
+          "total-revenue": 250,
+          "total-header-revenue": 700,
+          "total-open-revenue": 100,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "local-open",
+      "apply": ["widget-open"],
+      "expected": {
+        "customerRows": [
+          [1, 2, 600, 600, 1, 100, 1, 300, 300],
+          [2, 1, 400, 400, 0, null, 1, 400, null],
+          [3, 1, 400, 400, 0, null, 0, null, 400],
+          [4, 0, null, null, 0, null, 0, null, null]
+        ],
+        "expansions": {
+          "orders": {"101": [1, 2], "102": [3], "103": [4, 5], "104": [6]},
+          "open-orders": {"101": [1]},
+          "large-orders": {"101": [1, 2], "103": [4, 5]}
+        },
+        "totals": {
+          "customer-count": 4,
+          "total-revenue": 1400,
+          "total-header-revenue": 1400,
+          "total-open-revenue": 100,
+          "total-large-revenue": 700
+        }
+      }
+    },
+    {
+      "id": "local-open-required",
+      "apply": ["widget-open-required"],
+      "expected": {
+        "customerRows": [[1, 2, 600, 600, 1, 100, 1, 300, 300]],
+        "expansions": {"orders": {"101": [1, 2], "102": [3]}, "open-orders": {"101": [1]}, "large-orders": {"101": [1, 2]}},
+        "totals": {
+          "customer-count": 1,
+          "total-revenue": 600,
+          "total-header-revenue": 600,
+          "total-open-revenue": 100,
+          "total-large-revenue": 300
+        }
+      }
+    },
+    {
+      "id": "local-large",
+      "apply": ["widget-large"],
+      "expected": {
+        "customerRows": [
+          [1, 2, 600, 600, 1, 300, 0, null, 300],
+          [2, 1, 400, 400, 0, null, 0, null, null],
+          [3, 1, 400, 400, 1, 400, 0, null, 400],
+          [4, 0, null, null, 0, null, 0, null, null]
+        ],
+        "expansions": {
+          "orders": {"101": [1, 2], "102": [3], "103": [4, 5], "104": [6]},
+          "open-orders": {"101": [1, 2], "104": [6]},
+          "large-orders": {}
+        },
+        "totals": {
+          "customer-count": 4,
+          "total-revenue": 1400,
+          "total-header-revenue": 1400,
+          "total-open-revenue": 700,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "local-large-required",
+      "apply": ["widget-large-required"],
+      "expected": {
+        "customerRows": [],
+        "expansions": {"orders": {}, "open-orders": {}, "large-orders": {}},
+        "totals": {
+          "customer-count": 0,
+          "total-revenue": null,
+          "total-header-revenue": null,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "same-order",
+      "apply": ["december", "widget"],
+      "expected": {
+        "customerRows": [[2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"103": [4]}, "open-orders": {}, "large-orders": {}},
+        "totals": {
+          "customer-count": 1,
+          "total-revenue": 150,
+          "total-header-revenue": 400,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "same-line",
+      "apply": ["widget", "high-line"],
+      "expected": {
+        "customerRows": [],
+        "expansions": {"orders": {}, "open-orders": {}, "large-orders": {}},
+        "totals": {
+          "customer-count": 0,
+          "total-revenue": null,
+          "total-header-revenue": null,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "inherited-intersection",
+      "apply": ["widget", "gadget-open"],
+      "expected": {
+        "customerRows": [[1, 1, 100, 300, 0, null, 0, null, 100], [2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"101": [1], "103": [4]}, "open-orders": {}, "large-orders": {}},
+        "totals": {
+          "customer-count": 2,
+          "total-revenue": 250,
+          "total-header-revenue": 700,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "multiple-values",
+      "apply": ["widget-or-gadget"],
+      "expected": {
+        "customerRows": [
+          [1, 2, 600, 600, 1, 300, 1, 300, 300],
+          [2, 1, 150, 400, 0, null, 0, null, null],
+          [3, 1, 400, 400, 1, 400, 0, null, 400]
+        ],
+        "expansions": {
+          "orders": {"101": [1, 2], "102": [3], "103": [4], "104": [6]},
+          "open-orders": {"101": [1, 2], "104": [6]},
+          "large-orders": {"101": [1, 2]}
+        },
+        "totals": {
+          "customer-count": 3,
+          "total-revenue": 1150,
+          "total-header-revenue": 1400,
+          "total-open-revenue": 700,
+          "total-large-revenue": 300
+        }
+      }
+    },
+    {
+      "id": "mixed-requirements",
+      "apply": ["december", "widget-optional"],
+      "expected": {
+        "customerRows": [[2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"103": [4]}, "open-orders": {}, "large-orders": {}},
+        "totals": {
+          "customer-count": 1,
+          "total-revenue": 150,
+          "total-header-revenue": 400,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "trusted-root",
+      "apply": ["widget"],
+      "restrictions": [{"id": "under-limit", "entity": "customer", "condition": "less-than(revenue, 500)"}],
+      "expected": {
+        "customerRows": [[2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"103": [4]}, "open-orders": {}, "large-orders": {}},
+        "totals": {
+          "customer-count": 1,
+          "total-revenue": 150,
+          "total-header-revenue": 400,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "null-amount",
+      "apply": ["widget"],
+      "replaceLineAmounts": {"1": null},
+      "expected": {
+        "customerRows": [[1, 1, null, 300, 1, null, 0, null, null], [2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"101": [1], "103": [4]}, "open-orders": {"101": [1]}, "large-orders": {}},
+        "totals": {
+          "customer-count": 2,
+          "total-revenue": 150,
+          "total-header-revenue": 700,
+          "total-open-revenue": null,
+          "total-large-revenue": null
+        }
+      }
+    },
+    {
+      "id": "zero-amount",
+      "apply": ["widget"],
+      "replaceLineAmounts": {"1": 0},
+      "expected": {
+        "customerRows": [[1, 1, 0, 300, 1, 0, 0, null, 0], [2, 1, 150, 400, 0, null, 0, null, null]],
+        "expansions": {"orders": {"101": [1], "103": [4]}, "open-orders": {"101": [1]}, "large-orders": {}},
+        "totals": {
+          "customer-count": 2,
+          "total-revenue": 150,
+          "total-header-revenue": 700,
+          "total-open-revenue": 0,
+          "total-large-revenue": null
+        }
+      }
+    }
+  ]
+}

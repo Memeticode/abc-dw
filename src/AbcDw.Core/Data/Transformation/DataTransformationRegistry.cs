@@ -965,6 +965,12 @@ internal static class DataTransformationRegistry
     /// <summary>The transformation a row of the dependency table belongs to.</summary>
     public static string TransformationOf(RegistryRow dependency) => dependency.Text(TransformationId);
 
+    /// <summary>The filter that finds the revisions whose SQL may name an environment variable.</summary>
+    public static SqlFilter[] SqlMayNameAVariable { get; } = [new SqlFilter(InputSql, SqlFilterOperator.Contains, "{env")];
+
+    /// <summary>The filter that finds the pieces of incremental SQL that may name an environment variable.</summary>
+    public static SqlFilter[] FragmentMayNameAVariable { get; } = [new SqlFilter(FragmentSql, SqlFilterOperator.Contains, "{env")];
+
     /// <summary>What a row of the dependency table says an input reads.</summary>
     public static DataTransformationDependency ToDependency(RegistryRow row) => new(
         Enum.Parse<DataTransformationDependencyKind>(row.Text(Kind)),

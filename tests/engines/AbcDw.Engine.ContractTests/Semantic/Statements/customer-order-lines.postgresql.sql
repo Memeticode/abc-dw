@@ -1,7 +1,15 @@
 -- values: p0 Int64, p1 Int64, p2 Int64
 SELECT r.n::bigint, r.c0::text, r.c1::bigint, r.c2::numeric, r.c3::numeric, r.c4::numeric, r.c5::bigint, r.c6::numeric, r.c7::bigint, r.c8::numeric, r.c9::integer
 FROM (
-    SELECT ROW_NUMBER() OVER (ORDER BY t0."account_no") AS n,
+    WITH page AS (
+        SELECT ROW_NUMBER() OVER (ORDER BY t0."account_no") AS n,
+               t0."title",
+               t0."account_no"
+        FROM "reference"."account" AS t0
+        ORDER BY n
+        LIMIT @p2 + 1 OFFSET @p1
+    )
+    SELECT t0.n,
            t0."title" AS c0,
            COALESCE(r1.m0, 0) AS c1,
            r1.m1 AS c2,
@@ -12,7 +20,7 @@ FROM (
            COALESCE(r1.m5, 0) AS c7,
            r1.m6 AS c8,
            t0."account_no" AS c9
-    FROM "reference"."account" AS t0
+    FROM page AS t0
         LEFT JOIN (
             SELECT r1."account_ref",
                    count(*) AS m0,
@@ -28,10 +36,11 @@ FROM (
                            sum(r1r1."item_net") AS m0,
                            count(*) AS m1
                     FROM "reference"."item" AS r1r1
+                    WHERE r1r1."sale_ref" IN (SELECT r1."sale_key" FROM "reference"."sale" AS r1 WHERE r1."account_ref" IN (SELECT t0."account_no" FROM page AS t0))
                     GROUP BY r1r1."sale_ref"
                 ) AS r1r1 ON r1r1."sale_ref" = r1."sale_key"
+            WHERE r1."account_ref" IN (SELECT t0."account_no" FROM page AS t0)
             GROUP BY r1."account_ref"
         ) AS r1 ON r1."account_ref" = t0."account_no"
 ) AS r
-WHERE r.n > @p1 AND r.n <= @p1 + @p2 + 1
 ORDER BY r.n

@@ -248,7 +248,7 @@ public abstract class DataRefreshContractTests(SqlEngineFixture engine) : Refres
     {
         var (orders, sales) = await RegisterSalesAsync();
         await Refreshes.RefreshAsync(sales.Id);
-        var objects = new DataTransformationInternalDefinition((await Transformations.GetAsync(sales.Id))!, Dialect);
+        var objects = new DataTransformationInternalDefinition((await Transformations.GetAsync(sales.Id))!, Dialect, EnvironmentValues.None);
         var (create, load, delete) = (objects.CreateProcedure.Name, objects.LoadProcedure.Name, objects.DeleteProcedure.Name);
         var database = new AbcDwDatabase(Controller);
 

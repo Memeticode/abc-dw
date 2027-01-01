@@ -26,6 +26,8 @@
   <ItemGroup>
     <Compile Include="..\..\AbcDw.Core.Tests\Semantic\CallFixture.cs" Link="Semantic\CallFixture.cs" />
     <Compile Include="..\..\AbcDw.Core.Tests\Semantic\OpenOrderFixture.cs" Link="Semantic\OpenOrderFixture.cs" />
+    <Compile Include="..\..\AbcDw.Core.Tests\Semantic\PathFilterFixture.cs" Link="Semantic\PathFilterFixture.cs" />
+    <Compile Include="..\..\AbcDw.Core.Tests\Reporting\SalesReport.cs" Link="Reporting\SalesReport.cs" />
   </ItemGroup>
 
   <ItemGroup>

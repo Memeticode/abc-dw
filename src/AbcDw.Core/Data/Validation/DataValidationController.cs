@@ -359,7 +359,8 @@ public sealed class DataValidationController(ISqlDbController sql)
             Sql = validation.Sql.Trim(),
             Revision = 1,
         };
-        var view = DataValidationView.Of(registered);
+        var view = DataValidationView.Of(
+            registered, await Transformations.ValuesForAsync([registered.Sql], context, cancellationToken));
         if (await sql.QueryAsync(new GetRelationColumnsQuery(view.Name), context, cancellationToken) is not null)
         {
             throw new InvalidOperationException(
@@ -462,7 +463,8 @@ public sealed class DataValidationController(ISqlDbController sql)
             validations => validations.Select(each => each.Number == changed.Number ? changed : each).ToArray(),
             context,
             cancellationToken));
-        commands.Add(new CreateOrReplaceViewCommand(DataValidationView.Of(changed)));
+        commands.Add(new CreateOrReplaceViewCommand(DataValidationView.Of(
+            changed, await Transformations.ValuesForAsync([changed.Sql], context, cancellationToken))));
         if (isNewRevision)
         {
             commands.Add(DataValidationRegistry.DeleteResult(subject, current.Number));
@@ -495,7 +497,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         return new BatchCommand(
         [
             DataValidationRegistry.ShareRefreshLock(),
-            new DropObjectCommand(DataValidationView.Of(current).Name, SqlObjectKind.View),
+            new DropObjectCommand(DataValidationView.NameOf(current), SqlObjectKind.View),
             DataValidationRegistry.Remove(subject, number, now, context),
             .. await RecordAsync(state, current, DataValidationChangeKind.Removed, now, context, cancellationToken),
             DataValidationRegistry.DeleteResult(subject, number),
@@ -685,7 +687,7 @@ public sealed class DataValidationController(ISqlDbController sql)
         // subject's data, a column that tells it from the others is enough. What an aggregate
         // returns has no such column, so its first row is read as it is.
         // The view holds SQL a user wrote, so it is read as the engineer's role.
-        var count = new GetRowsQuery(DataValidationView.Of(validation).Name, 1)
+        var count = new GetRowsQuery(DataValidationView.NameOf(validation), 1)
         {
             Columns = validation.Level == DataValidationLevel.Row ? [target.MergeKeyColumns[0]] : [],
             RunAs = AbcDwRoles.UserSql,
@@ -792,7 +794,7 @@ public sealed class DataValidationController(ISqlDbController sql)
     {
         var target = await RequireSubjectAsync(subject, context, cancellationToken);
         var validation = (await RequireValidationAsync(subject, number, context, cancellationToken)).Validation;
-        var name = DataValidationView.Of(validation).Name;
+        var name = DataValidationView.NameOf(validation);
         var unreadable = validation.Level == DataValidationLevel.Row
             ? $"The rows that fail {validation.Label} could not be read."
             : $"What {validation.Label} returns could not be read.";
@@ -874,7 +876,7 @@ public sealed class DataValidationController(ISqlDbController sql)
             return null;
         }
 
-        var name = DataValidationView.Of(state.Validation).Name;
+        var name = DataValidationView.NameOf(state.Validation);
         if (await sql.QueryAsync(new GetViewQuery(name), context, cancellationToken) is not { } view)
         {
             return null;
@@ -909,7 +911,7 @@ public sealed class DataValidationController(ISqlDbController sql)
             return [];
         }
 
-        var name = DataValidationView.Of(state.Validation).Name;
+        var name = DataValidationView.NameOf(state.Validation);
         SqlView? view;
         try
         {

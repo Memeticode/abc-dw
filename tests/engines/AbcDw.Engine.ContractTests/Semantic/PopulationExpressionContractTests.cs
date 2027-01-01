@@ -125,6 +125,38 @@ public abstract class PopulationExpressionContractTests(SqlEngineFixture engine)
     }
 
     [Fact]
+    public async Task ASelectionOfTheOrdersNarrowsWhatACustomerHasOfThemAndLeavesItsTicketsAsTheyAre()
+    {
+        await SeedAsync();
+
+        // Of Ada's four orders one is overdue: an open one of 10. Everything a customer has of its orders is of that
+        // one, the open orders among it, which are worked out from the orders. Her tickets are on no path, and are
+        // two with one urgent as before. Grace and Edsger have no overdue order, and so no row.
+        var overdue = new QueryPathFilter("overdue", ["orders"], ExpressionText.Read("is-overdue"));
+        var required = await PageAsync(CustomersOpenOrders, new() { PathFilters = [overdue] });
+        Assert.True(required.IsRead, required.Failure?.Message);
+        Assert.Equal<object?[]>([["Ada", 1L, 10m, 10m, 1L, 10m, 10m, 1m, 1m, 10m, 2L, 1L]], Values(required));
+
+        // Where no match is asked for, they keep their rows: no order, nothing for what orders would come to, and
+        // their tickets counted all the same.
+        var kept = await PageAsync(CustomersOpenOrders, new() { PathFilters = [overdue with { RequireMatch = false }] });
+        Assert.True(kept.IsRead, kept.Failure?.Message);
+        Assert.Equal<object?[]>(
+            [
+                ["Ada", 1L, 10m, 10m, 1L, 10m, 10m, 1m, 1m, 10m, 2L, 1L],
+                ["Grace", 0L, null, null, 0L, null, null, null, null, null, 0L, 0L],
+                ["Edsger", 0L, null, null, 0L, null, null, null, null, null, 0L, 0L],
+            ],
+            Values(kept));
+
+        // A path that cannot be followed is what is wrong with the query, and is told before anything is read.
+        var lost = await PageAsync(CustomersOpenOrders, new() { PathFilters = [new("lost", ["orders", "status"], ExpressionText.Read("is-overdue"))] });
+        Assert.Equal(QueryPageFailureCode.InvalidQuery, lost.Failure!.Code);
+        var wrong = Assert.Single(lost.Failure.Errors);
+        Assert.Equal((QueryErrorCode.PathStepNotCollection, "$context.pathFilters[0].through[1]"), (wrong.Code, wrong.Path));
+    }
+
+    [Fact]
     public async Task OrdersToldApartByTheirCustomerKeepTheRowOfACustomerWithNoOpenOrder()
     {
         var shop = await SeedAsync();

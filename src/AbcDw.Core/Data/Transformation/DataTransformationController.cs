@@ -355,6 +355,9 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         await RequireRegistryAsync(context, cancellationToken);
         await AbcDwRoles.RequireAsync(sql, context, cancellationToken);
+
+        // What the database looks at has the values of the variables the SQL names, as its view will.
+        inputSql = (await ValuesForAsync([inputSql], context, cancellationToken)).Apply(inputSql);
         var columns = await sql.QueryAsync(new GetQueryColumnsQuery(inputSql), context, cancellationToken);
         var (_, reads) = await DescribeAsViewAsync(inputSql, context, cancellationToken);
         return new DataTransformationInspection(
@@ -497,6 +500,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         SqlContext? context,
         CancellationToken cancellationToken)
     {
+        incrementalSql = (await ValuesForAsync([incrementalSql], context, cancellationToken)).Apply(incrementalSql);
         var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
         await using var batch = await sql.BeginBatchAsync(context, cancellationToken: cancellationToken);
         foreach (var command in shaping)
@@ -623,6 +627,58 @@ public sealed class DataTransformationController(ISqlDbController sql)
             .ThenBy(each => each.Relation.Name, StringComparer.Ordinal)
             .Select(each => new DataTransformationReadable(DataTransformationDependency.Of(each.Relation)!, each.Columns))
             .ToArray();
+    }
+
+    /// <summary>
+    /// Which of some relations the input of a transformation may read, each as what it is to
+    /// an input, in the order given: the ones that are the view of a registered dataset, a
+    /// table of the references, or the table of a registered transformation.
+    /// </summary>
+    /// <param name="relations">The relations asked after.</param>
+    /// <param name="context">Who is asking and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <remarks>
+    /// A relation is among them exactly where <see cref="GetReadableAsync(SqlContext?, CancellationToken)"/>
+    /// lists it. No column is read, and a kind of thing is looked up only where a relation
+    /// asked after could be of that kind, each kind in one go: this is for what asks after a
+    /// few relations often, as every page of a query does.
+    /// </remarks>
+    /// <exception cref="DatabaseNotSetUpException">The tables that record the transformations and the datasets do not exist.</exception>
+    public async Task<IReadOnlyList<DataTransformationDependency>> GetReadableAsync(
+        IReadOnlyCollection<SqlObjectName> relations, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(relations);
+        await AbcDwDatabase.RequireTablesAsync(
+            sql, [DataTransformationRegistry.Transformations, DataSourceRegistry.Datasets], context, cancellationToken);
+
+        // What a relation would be is told by its schema. Whether there is such a thing is what is looked up.
+        var asked = relations.Select(DataTransformationDependency.Of).OfType<DataTransformationDependency>().ToArray();
+        bool IsAsked(DataTransformationDependencyKind kind) => asked.Any(each => each.Kind == kind);
+        var there = new HashSet<SqlObjectName>();
+        if (IsAsked(DataTransformationDependencyKind.SourceDataset))
+        {
+            foreach (var row in await ReadAllAsync(DataSourceRegistry.Datasets, [], [], context, cancellationToken))
+            {
+                var (sourceId, datasetId) = DataSourceRegistry.KeyOf(row);
+                there.Add(SourceDataset.RelationOf(sourceId, datasetId));
+            }
+        }
+
+        if (IsAsked(DataTransformationDependencyKind.Reference))
+        {
+            // A reference is whatever tables its schema holds, so those are asked of the database.
+            there.UnionWith(await sql.QueryAsync(new GetTablesQuery(ReferenceData.Schema), context, cancellationToken));
+        }
+
+        if (IsAsked(DataTransformationDependencyKind.Transformation))
+        {
+            foreach (var row in await ReadAllAsync(DataTransformationRegistry.Transformations, [], [], context, cancellationToken))
+            {
+                there.Add(DataTransformationInternalDefinition.OutputTableOf(DataTransformationRegistry.ToSummary(row).Id));
+            }
+        }
+
+        return asked.Where(each => there.Contains(each.Relation)).ToArray();
     }
 
     /// <summary>
@@ -790,6 +846,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
     internal async Task<SqlRowSet> ReadAsViewAsync(
         string inputSql, int limit, SqlContext? context, CancellationToken cancellationToken)
     {
+        inputSql = (await ValuesForAsync([inputSql], context, cancellationToken)).Apply(inputSql);
         var scratch = new SqlObjectName(DataTransformationInternalDefinition.InputSchema, $"v_inspect_{Guid.NewGuid():N}");
         await using var batch = await sql.BeginBatchAsync(context, PreviewStatementTimeout, cancellationToken);
         try
@@ -825,11 +882,12 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 continue;
             }
 
-            var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+            var objects = new DataTransformationInternalDefinition(
+                transformation, sql.Dialect, await ValuesOfAsync(transformation, null, cancellationToken));
             var views = ViewsOf(objects)
                 .Select(view => view.Name)
                 .Concat((await ReadValidationsAsync(transformation.Id, null, cancellationToken))
-                    .Select(validation => DataValidationView.Of(validation).Name));
+                    .Select(DataValidationView.NameOf));
             foreach (var name in views)
             {
                 // A view that is missing is a problem of its own, which is said where the transformation is shown.
@@ -974,7 +1032,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         // What is recorded is the definition as its table has it: a column of the merge key
         // always has a value, and a text column of it has the size a key can have.
-        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+        var values = await ValuesOfAsync(transformation, context, cancellationToken);
+        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect, values);
         var inputSql = transformation.InputSql.Trim();
         var registered = new DataTransformation
         {
@@ -992,9 +1051,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         // Its first validation, which every transformation starts with.
         var hasRows = DataValidation.HasRows(DataValidationSubject.Transformation(id), objects.OutputTable.Name, sql.Dialect);
-        var hasRowsView = DataValidationView.Of(hasRows);
-
-        await RequireNamesAreFreeAsync(id, objects, hasRowsView.Name, context, cancellationToken);
+        await RequireNamesAreFreeAsync(id, objects, DataValidationView.NameOf(hasRows), context, cancellationToken);
         var inspection = await InspectAsync(registered.FullSql, "input", context, cancellationToken);
         CheckColumns(registered, inspection.Columns);
 
@@ -1009,7 +1066,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
 
         // Nothing is registered while a refresh runs. The procedure that creates the table
         // also creates the view of the validation, which reads the table.
-        var made = ObjectsOf(transformation, [], [], [hasRows]);
+        var made = ObjectsOf(transformation, [], [], [hasRows], values);
         ISqlCommand[] commands =
         [
             DataRefreshRegistry.ShareLock(),
@@ -2244,7 +2301,8 @@ public sealed class DataTransformationController(ISqlDbController sql)
         CancellationToken cancellationToken)
     {
         var id = transformation.Id;
-        var objects = new DataTransformationInternalDefinition(transformation, sql.Dialect);
+        var objects = new DataTransformationInternalDefinition(
+            transformation, sql.Dialect, await ValuesOfAsync(transformation, context, cancellationToken));
         var columns = objects.Columns;
         var table = objects.OutputTable.Name;
 
@@ -2384,7 +2442,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         // views of the validations are made again once the table has its new columns.
         var validationViews = added.Count == 0 && !keyed
             ? []
-            : (await ReadValidationsAsync(id, context, cancellationToken)).Select(DataValidationView.Of).ToArray();
+            : await ValidationViewsAsync(await ReadValidationsAsync(id, context, cancellationToken), context, cancellationToken);
 
         // The key of a table cannot be replaced while foreign keys refer to it. Those that refer
         // to the merge key go while the identity key comes, and come back to the merge key,
@@ -2496,13 +2554,15 @@ public sealed class DataTransformationController(ISqlDbController sql)
                         continue;
                     }
 
-                    views.Add(DataValidationView.Of(state.Validation));
+                    views.Add(DataValidationView.Of(
+                        state.Validation, await ValuesForAsync([state.Validation.Sql], context, cancellationToken)));
                 }
             }
             else if (DataTransformationInternalDefinition.IdOfInputView(view) is { } other
                 && await GetAsync(other, context, cancellationToken) is { } readBy
-                && ViewsOf(new DataTransformationInternalDefinition(readBy, sql.Dialect)).FirstOrDefault(each => each.Name == view)
-                    is { } theirs)
+                && ViewsOf(new DataTransformationInternalDefinition(
+                        readBy, sql.Dialect, await ValuesOfAsync(readBy, context, cancellationToken)))
+                    .FirstOrDefault(each => each.Name == view) is { } theirs)
             {
                 reader = $"transformation '{other}'";
                 views.Add(theirs);
@@ -2607,11 +2667,13 @@ public sealed class DataTransformationController(ISqlDbController sql)
             left.Remove(next);
         }
 
+        var validations = await ReadValidationsAsync(id, context, cancellationToken);
         var made = ObjectsOf(
             changed,
             indexes.Except(droppedIndexes).ToArray(),
             constraints.Except(droppedConstraints).ToArray(),
-            await ReadValidationsAsync(id, context, cancellationToken));
+            validations,
+            await ValuesOfAsync(changed, validations, context, cancellationToken));
         var foreignKeys = referring
             .Select(each => (Table: DataTransformationInternalDefinition.OutputTableOf(each.TransformationId), each.ForeignKey))
             .ToArray();
@@ -2662,18 +2724,24 @@ public sealed class DataTransformationController(ISqlDbController sql)
             dropped.Add(DataTransformationRegistry.DropConstraint(id, constraint.Name, after));
         }
 
+        // A table that is cleared holds no row that an earlier value of a variable produced.
+        var keepsEarlierValues = await DataRefreshRegistry.KeepsEarlierValuesAsync(sql, context, cancellationToken);
+        ISqlCommand[] ForgetEarlierValues(string of) =>
+            keepsEarlierValues ? new ISqlCommand[] { DataRefreshRegistry.DeleteEarlierValues(of) } : [];
+
         var plan = new BatchCommand(
         [
             DataRefreshRegistry.ShareLock(),
             new CreateOrReplaceViewCommand(objects.InputView),
-            .. cleared.SelectMany(each => new ISqlCommand[]
-            {
+            .. cleared.SelectMany(each => (ISqlCommand[])
+            [
                 new DeleteRowsCommand(DataTransformationInternalDefinition.OutputTableOf(each)) { AllRows = true },
                 DataRefreshRegistry.DeletePublication(each),
+                .. ForgetEarlierValues(each),
 
                 // What checking its validations found was found of rows that are gone.
                 DataValidationRegistry.DeleteResults(DataValidationSubject.Transformation(each)),
-            }),
+            ]),
             .. foreignKeys.Select(each => new DropForeignKeyCommand(each.Table, each.ForeignKey.Name)),
             .. views.Select(view => new DropObjectCommand(view.Name, SqlObjectKind.View)),
 
@@ -2692,6 +2760,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             .. dropped,
             DataTransformationRegistry.RecordClearing(id, sequence, [id, .. cleared]),
             DataRefreshRegistry.DeletePublication(id),
+            .. ForgetEarlierValues(id),
             DataValidationRegistry.DeleteResults(DataValidationSubject.Transformation(id)),
         ]);
         return (plan, new DataTransformationClearing(reasons, rows, cleared, droppedIndexes, droppedConstraints));
@@ -2770,7 +2839,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         // Its own validations read its table and go with it. They are no reason to keep it.
         var table = DataTransformationInternalDefinition.OutputTableOf(id);
         var validationViews = (await ReadValidationsAsync(id, context, cancellationToken))
-            .Select(validation => DataValidationView.Of(validation).Name)
+            .Select(DataValidationView.NameOf)
             .ToArray();
 
         // Neither is the view of its own incremental query, which may read the table too.
@@ -2814,6 +2883,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
                 : new DropObjectCommand(table, SqlObjectKind.Table);
 
         // Nothing is removed while a refresh runs. The views that read the table go before it.
+        var keepsEarlierValues = await DataRefreshRegistry.KeepsEarlierValuesAsync(sql, context, cancellationToken);
         return new BatchCommand(
         [
             DataRefreshRegistry.ShareLock(),
@@ -2826,6 +2896,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
             new DropObjectCommand(deleteProcedure, SqlObjectKind.Procedure),
             new DropObjectCommand(DataTransformationInternalDefinition.InputViewOf(id), SqlObjectKind.View),
             DataRefreshRegistry.DeletePublication(id),
+            .. keepsEarlierValues ? [DataRefreshRegistry.DeleteEarlierValues(id)] : Array.Empty<ISqlCommand>(),
             .. DataTransformationRegistry.Delete(id),
         ]);
     }
@@ -3177,20 +3248,229 @@ public sealed class DataTransformationController(ISqlDbController sql)
     /// <param name="validations">Its validations, or null for the ones it has.</param>
     /// <param name="context">Who is asking and why.</param>
     /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <param name="values">
+    /// The values the environment variables are to have in the objects, or null for the ones
+    /// they have now.
+    /// </param>
     internal async Task<DataTransformationInternalDefinition> ObjectsOfAsync(
         DataTransformation transformation,
         IReadOnlyList<DataTransformationIndex>? indexes,
         IReadOnlyList<DataTransformationConstraint>? constraints,
         IReadOnlyList<DataValidation>? validations,
         SqlContext? context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        EnvironmentValues? values = null)
     {
         var id = transformation.Id;
+        validations ??= await ReadValidationsAsync(id, context, cancellationToken);
         return ObjectsOf(
             transformation,
             indexes ?? await CurrentIndexesAsync(id, context, cancellationToken),
             constraints ?? await CurrentConstraintsAsync(id, context, cancellationToken),
-            validations ?? await ReadValidationsAsync(id, context, cancellationToken));
+            validations,
+            values ?? await ValuesOfAsync(transformation, validations, context, cancellationToken));
+    }
+
+    /// <summary>
+    /// The values of the environment variables that SQL names with a tag, as the database has
+    /// them now. They are read only when some of the SQL names one, so SQL that names none
+    /// asks nothing of the database for it.
+    /// </summary>
+    internal async Task<EnvironmentValues> ValuesForAsync(
+        IEnumerable<string?> sqls, SqlContext? context, CancellationToken cancellationToken) =>
+        sqls.Any(EnvironmentValues.AreNamedIn)
+            ? await EnvironmentValues.ReadAsync(sql, context, cancellationToken)
+            : EnvironmentValues.None;
+
+    /// <summary>The values of the environment variables that the SQL of a transformation names, and that of validations.</summary>
+    internal Task<EnvironmentValues> ValuesOfAsync(
+        DataTransformation transformation,
+        IEnumerable<DataValidation>? validations,
+        SqlContext? context,
+        CancellationToken cancellationToken) =>
+        ValuesForAsync(
+            [
+                transformation.InputSql,
+                .. transformation.IncrementalFragments.Select(fragment => fragment.Sql),
+                .. (validations ?? []).Select(validation => validation.Sql),
+            ],
+            context,
+            cancellationToken);
+
+    /// <summary>The values of the environment variables that the SQL of a transformation names.</summary>
+    internal Task<EnvironmentValues> ValuesOfAsync(
+        DataTransformation transformation, SqlContext? context, CancellationToken cancellationToken) =>
+        ValuesOfAsync(transformation, null, context, cancellationToken);
+
+    /// <summary>
+    /// What names an environment variable in its SQL: each transformation, by its SQL and its
+    /// incremental SQL, and each of its validations, in order of the variables, the
+    /// transformations, and the validations' numbers. Empty when nothing names one.
+    /// </summary>
+    /// <remarks>
+    /// The registry is asked only for SQL that holds what a tag starts with, so a deployment
+    /// in which nothing names a variable asks for three short lists and no more.
+    /// </remarks>
+    internal async Task<IReadOnlyList<EnvironmentVariableUse>> FindVariableUsesAsync(
+        SqlContext? context, CancellationToken cancellationToken)
+    {
+        await RequireRegistryAsync(context, cancellationToken);
+        var uses = new List<EnvironmentVariableUse>();
+
+        // A revision that is no longer the transformation's may name one too, so each is read as it is now.
+        var ids = (await ReadAllAsync(
+                DataTransformationRegistry.Revisions, DataTransformationRegistry.SqlMayNameAVariable, [], context, cancellationToken))
+            .Concat(await ReadAllAsync(
+                DataTransformationRegistry.IncrementalFragments,
+                DataTransformationRegistry.FragmentMayNameAVariable,
+                [],
+                context,
+                cancellationToken))
+            .Select(DataTransformationRegistry.TransformationOf)
+            .Distinct();
+        foreach (var id in ids)
+        {
+            if (await GetAsync(id, context, cancellationToken) is { } transformation)
+            {
+                uses.AddRange(
+                    NamesOf([transformation.InputSql, .. transformation.IncrementalFragments.Select(fragment => fragment.Sql)])
+                        .Select(name => new EnvironmentVariableUse(name, id, null)));
+            }
+        }
+
+        var validations = (await ReadAllAsync(
+                DataValidationRegistry.Validations,
+                [.. DataValidationRegistry.SqlMayNameAVariable, .. DataValidationRegistry.NotRemoved],
+                [],
+                context,
+                cancellationToken))
+            .Select(row => DataValidationRegistry.ToState(row, null).Validation);
+        foreach (var validation in validations)
+        {
+            uses.AddRange(
+                NamesOf([validation.Sql]).Select(name => new EnvironmentVariableUse(name, validation.Subject.Id, validation.Number)));
+        }
+
+        return uses
+            .OrderBy(use => use.Variable, StringComparer.Ordinal)
+            .ThenBy(use => use.TransformationId, StringComparer.Ordinal)
+            .ThenBy(use => use.ValidationNumber ?? 0)
+            .ToArray();
+
+        // SQL that was registered before variables could be named may hold braces that are no tag. It names none.
+        static IEnumerable<string> NamesOf(IEnumerable<string> sqls)
+        {
+            try
+            {
+                return sqls.SelectMany(EnvironmentValues.NamesIn).Distinct().ToArray();
+            }
+            catch (ArgumentException)
+            {
+                return [];
+            }
+        }
+    }
+
+    /// <summary>
+    /// The commands that bring what names an environment variable up to the value the variable
+    /// is given: the views of the transformations and the validations whose SQL names it are
+    /// made again with that value, and the procedure that creates a table, which makes the
+    /// views of its validations, with them. None when nothing names the variable.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The table of a transformation is left as it is: its rows were loaded with the value the
+    /// variable had, and stay until the table is refreshed. That it holds such rows is
+    /// recorded, for a table that has been loaded, with the value the variable had, and stays
+    /// recorded until the table is loaded whole.
+    /// </para>
+    /// <para>
+    /// What checking a validation found was found with the SQL it had, so it goes with the
+    /// view, as it does when the validation's SQL is changed.
+    /// </para>
+    /// </remarks>
+    /// <param name="was">The variable as it is before the change.</param>
+    /// <param name="values">The values the variables are to have, with the one that is changed as it is to be.</param>
+    /// <param name="now">When the variable is changed.</param>
+    /// <param name="context">Who is changing it and why.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <exception cref="DatabaseNotSetUpException">
+    /// A table that was loaded names the variable, and the database was set up before it kept
+    /// which tables hold rows of an earlier value.
+    /// </exception>
+    internal async Task<IReadOnlyList<ISqlCommand>> PlanFollowVariableAsync(
+        EnvironmentVariable was,
+        EnvironmentValues values,
+        DateTimeOffset now,
+        SqlContext? context,
+        CancellationToken cancellationToken)
+    {
+        var uses = (await FindVariableUsesAsync(context, cancellationToken)).Where(use => use.Variable == was.Name).ToArray();
+        if (uses.Length == 0)
+        {
+            return [];
+        }
+
+        // Nothing is made again while a refresh runs.
+        var commands = new List<ISqlCommand> { DataRefreshRegistry.ShareLock() };
+        foreach (var of in uses.GroupBy(use => use.TransformationId!))
+        {
+            var id = of.Key;
+            if (await GetAsync(id, context, cancellationToken) is not { } transformation)
+            {
+                continue;
+            }
+
+            var validations = await ReadValidationsAsync(id, context, cancellationToken);
+            var objects = await ObjectsOfAsync(transformation, null, null, validations, context, cancellationToken, values);
+            if (of.Any(use => use.ValidationNumber is null))
+            {
+                commands.Add(new CreateOrReplaceViewCommand(objects.InputView));
+                commands.AddRange(MakeIncremental(objects));
+                commands.AddRange(await MarkEarlierValueAsync(id, was, now, context, cancellationToken));
+            }
+
+            foreach (var validation in validations.Where(each => of.Any(use => use.ValidationNumber == each.Number)))
+            {
+                commands.Add(new CreateOrReplaceViewCommand(DataValidationView.Of(validation, values)));
+                commands.Add(DataValidationRegistry.DeleteResult(validation.Subject, validation.Number));
+            }
+
+            commands.Add(new CreateOrReplaceProcedureCommand(objects.CreateProcedure));
+        }
+
+        return commands;
+    }
+
+    /// <summary>
+    /// The command that records that the table of a transformation holds rows loaded with the
+    /// value a variable had, or none: for a table that has never been loaded, and for one that
+    /// is recorded already as holding rows of a value the variable had before.
+    /// </summary>
+    private async Task<IReadOnlyList<ISqlCommand>> MarkEarlierValueAsync(
+        string id, EnvironmentVariable was, DateTimeOffset now, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var published = await ReadAllAsync(
+            DataRefreshRegistry.Publications, DataRefreshRegistry.OfTransformation(id), [], context, cancellationToken);
+        if (published.Count == 0)
+        {
+            return [];
+        }
+
+        await AbcDwDatabase.RequireTablesAsync(sql, [DataRefreshRegistry.EarlierValues], context, cancellationToken);
+        var marked = await ReadAllAsync(
+            DataRefreshRegistry.EarlierValues, DataRefreshRegistry.OfTransformation(id), [], context, cancellationToken);
+        return marked.Select(DataRefreshRegistry.ToEarlierValue).Any(earlier => earlier.Variable == was.Name)
+            ? []
+            : [DataRefreshRegistry.MarkEarlierValue(new DataTransformationEarlierValue(id, was.Name, was.Kind, was.Value, now))];
+    }
+
+    /// <summary>The views of validations, each with the values of the variables its SQL names.</summary>
+    private async Task<SqlView[]> ValidationViewsAsync(
+        IReadOnlyList<DataValidation> validations, SqlContext? context, CancellationToken cancellationToken)
+    {
+        var values = await ValuesForAsync(validations.Select(validation => validation.Sql), context, cancellationToken);
+        return validations.Select(validation => DataValidationView.Of(validation, values)).ToArray();
     }
 
     /// <summary>
@@ -3205,10 +3485,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
         DataTransformation transformation,
         IReadOnlyList<DataTransformationIndex> indexes,
         IReadOnlyList<DataTransformationConstraint> constraints,
-        IReadOnlyList<DataValidation> validations)
+        IReadOnlyList<DataValidation> validations,
+        EnvironmentValues values)
     {
-        var table = new DataTransformationInternalDefinition(transformation, sql.Dialect).OutputTable;
-        var views = validations.Select(DataValidationView.Of).ToArray();
+        var table = new DataTransformationInternalDefinition(transformation, sql.Dialect, values).OutputTable;
+        var views = validations.Select(validation => DataValidationView.Of(validation, values)).ToArray();
         ISqlCommand[] made =
         [
             .. constraints.Select(constraint => CreateCommandOf(table.Name, constraint)),
@@ -3218,6 +3499,7 @@ public sealed class DataTransformationController(ISqlDbController sql)
         return new DataTransformationInternalDefinition(
             transformation,
             sql.Dialect,
+            values,
             made.SelectMany(command => sql.ScriptForProcedure(command, table)).ToArray(),
             views.SelectMany(view => sql.ScriptForProcedure(new DropObjectCommand(view.Name, SqlObjectKind.View), table)).ToArray());
     }
@@ -3256,9 +3538,11 @@ public sealed class DataTransformationController(ISqlDbController sql)
         IReadOnlyList<DataTransformationConstraint>? constraints,
         IReadOnlyList<DataValidation>? validations,
         SqlContext? context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        EnvironmentValues? values = null)
     {
-        var objects = await ObjectsOfAsync(transformation, indexes, constraints, validations, context, cancellationToken);
+        var objects = await ObjectsOfAsync(
+            transformation, indexes, constraints, validations, context, cancellationToken, values);
         return
         [
             new CreateOrReplaceProcedureCommand(objects.CreateProcedure),

@@ -80,7 +80,7 @@ public sealed class ReportParameterTests
         Assert.Equal([(ReportErrorCode.UnknownProperty, "$.parameters")], Read(said));
         ReportDocument.Read(said, out var errors);
         Assert.Equal(
-            "A report of version 1 of the format does not say 'parameters'. One that declares parameters says schemaVersion 2.", errors[0].Message);
+            "A report of version 1 of the format does not say 'parameters'. One that declares parameters says schemaVersion 2 or 3.", errors[0].Message);
 
         // Nor does a report of version 1 that was made in code have any.
         var period = Dated().Parameters;
@@ -98,7 +98,7 @@ public sealed class ReportParameterTests
         Assert.Equal(2, report.SchemaVersion);
         var period = Assert.IsType<DateRangeParameter>(Assert.Single(report.Parameters));
         Assert.Equal(("period", "Call date"), (period.Id, period.Label));
-        Assert.Equal([("overview", "placed-on"), ("geography", "placed-on")], period.Bindings.Select(binding => (binding.Query, binding.Field)));
+        Assert.Equal([("overview", "placed-on"), ("geography", "placed-on")], period.Bindings.Select(binding => (binding.Query, binding.Path)));
 
         Assert.Equal(DatedCallPerformance, ReportDocument.Write(report));
         Assert.Equal(DatedCallPerformance, ReportDocument.Write(Parse(ReportDocument.Write(report))));
@@ -124,7 +124,7 @@ public sealed class ReportParameterTests
             [(ReportErrorCode.UnsupportedVersion, "$.schemaVersion")],
             Read(DatedChanged(document =>
             {
-                document["schemaVersion"] = 3;
+                document["schemaVersion"] = 4;
                 document["inputs"] = new JsonArray();
                 Period(document)["kind"] = "choice";
             })));
@@ -276,10 +276,15 @@ public sealed class ReportParameterTests
         }
 
         // Nothing set is said by leaving the parameter out, not by a value that is none.
-        foreach (var value in new[] { "null", "\"2026-03-02\"", "[\"2026-03-02\", \"2026-03-06\"]", "true" })
+        foreach (var value in new[] { "null", "\"2026-03-02\"", "true" })
         {
             Assert.Equal([(ReportErrorCode.InvalidValue, "$.values.period")], ValueFaults($$"""{ "period": {{value}} }"""));
         }
+
+        // A list is how the keys of a selection are written, so it is read, and told of where the values are used: a period takes its two days.
+        var listed = Dated().ContextOf("overview", Values("""{ "period": ["2026-03-02", "2026-03-06"] }"""), null, Calls);
+        Assert.Equal([(ReportErrorCode.IncompatibleValue, "$.values.period")], listed.ValueErrors.Select(error => (error.Code, error.Path)));
+        Assert.Null(listed.Context);
 
         // A period says both of its days.
         Assert.Equal([(ReportErrorCode.MissingProperty, "$.values.period.through")], ValueFaults("""{ "period": { "from": "2026-03-02" } }"""));
@@ -442,6 +447,12 @@ public sealed class ReportParameterTests
         // What was given is not changed by being used.
         Assert.Equal((1, 1), (trusted.Restrictions.Count, trusted.Filters.Count));
 
+        // What the application gave of what the members lead to stays with the rest.
+        var routed = new QueryPathFilter("chosen", ["calls"], CallFixture.Field("status"));
+        var withAPath = report.ContextOf("geography", March(2, 6), new() { Restrictions = [onlyTheUs], PathFilters = [routed] }, Calls);
+        Assert.Same(routed, Assert.Single(withAPath.Context!.PathFilters));
+        Assert.Same(onlyTheUs, Assert.Single(withAPath.Context.Restrictions));
+
         // A restriction alone stays alone, and a value that is refused narrows nothing and gives no context to ask under.
         var restricted = new QueryContext { Restrictions = [onlyTheUs] };
         var narrowed = report.ContextOf("overview", March(6, 6), restricted, Calls).Context!;
@@ -486,7 +497,7 @@ public sealed class ReportParameterTests
         var unnamed = new ReportDefinition
         {
             SchemaVersion = 2, Id = report.Id, Title = report.Title, Queries = report.Queries, Root = report.Root,
-            Parameters = [new DateRangeParameter { Id = "Call Date", Label = "Call date", Bindings = [new() { Query = "geography", Field = "placed-on" }] }],
+            Parameters = [new DateRangeParameter { Id = "Call Date", Label = "Call date", Bindings = [new() { Query = "geography", Path = "placed-on" }] }],
         };
         Assert.Equal(ReportErrorCode.InvalidId, Assert.Single(unnamed.ContextOf("geography", null, null, Calls).BindingErrors).Code);
         Assert.True(unnamed.ContextOf("overview", null, null, Calls).IsUsable);

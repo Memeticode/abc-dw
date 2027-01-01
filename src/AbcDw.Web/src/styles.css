@@ -5480,8 +5480,13 @@ a.list-pane-heading.active .tree-toggle {
 /* A report as it is shown: its elements in the order it gives them. Numbers stand side by
    side while there is room and under one another when there is not, and a table takes the
    whole width. */
+/*
+ * What a report shows is as wide as the place it is shown in, and no wider: a table that is
+ * wider is moved sideways in a place of its own, and what a reader sets wraps above it.
+ */
 .report {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -5644,6 +5649,41 @@ a.list-pane-heading.active .tree-toggle {
 }
 
 .report-period-note.wrong {
+  color: var(--danger);
+}
+
+/*
+ * Some entities a reader chooses, on one line as a period is: what is chosen, the field that
+ * finds one more, and a way to clear them. The list opens under the field and is as wide as
+ * the field, which is never wider than the screen.
+ */
+.report-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.report-selection .combobox {
+  width: 240px;
+  max-width: 100%;
+}
+
+.report-selection .combobox input {
+  box-sizing: border-box;
+  padding: 3px 7px;
+  font-size: 13px;
+}
+
+.report-selection-mark {
+  flex: none;
+  width: 1em;
+  color: var(--accent);
+}
+
+.report-selection .combobox-note.wrong {
   color: var(--danger);
 }
 

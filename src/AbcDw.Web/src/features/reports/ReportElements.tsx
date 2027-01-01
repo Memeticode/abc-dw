@@ -1,15 +1,9 @@
 import { useState } from 'react'
-import type {
-  DateRange,
-  DateRangeParameter,
-  ReportDefinition,
-  ReportElement,
-  ReportSource,
-  ReportValues,
-} from '../../api/reports'
+import type { ReportDefinition, ReportElement, ReportSource, ReportValues } from '../../api/reports'
 import { ReportMetric } from './ReportMetric'
 import { ReportParameters } from './ReportParameters'
 import { ReportTable } from './ReportTable'
+import { parametersOf, sameValue, valuesOf as valuesOfQuery, type ParameterValue } from './values'
 
 /** What is set of the parameters that narrow a query, or undefined when nothing is. */
 type ValuesOf = (query: string) => ReportValues | undefined
@@ -46,22 +40,6 @@ function Element({
   }
 }
 
-/** The periods a report declares, as far as what is written can be shown: a definition that is looked at before it is checked may say anything. */
-function periodsOf(definition: ReportDefinition): DateRangeParameter[] {
-  const declared: unknown = definition.parameters
-  return Array.isArray(declared)
-    ? declared.filter(
-        (each): each is DateRangeParameter =>
-          typeof each === 'object' &&
-          each !== null &&
-          each.kind === 'dateRange' &&
-          typeof each.id === 'string' &&
-          typeof each.label === 'string' &&
-          Array.isArray(each.bindings),
-      )
-    : []
-}
-
 /**
  * A report as it is shown: what a reader may set of it first, then its elements in the order
  * it gives them, each reading its own rows, so that one that cannot be read says so in its
@@ -73,31 +51,31 @@ function periodsOf(definition: ReportDefinition): DateRangeParameter[] {
  *
  * What a reader sets is kept here and nowhere else: it is sent with each page that is read,
  * and is no part of the report. Each showing of a report has its own. An element whose query
- * the period narrows is read again from the top when the period is set or cleared, with
- * nothing open. An element the period does not narrow stays as it is.
+ * a parameter narrows is read again from the top when that parameter is set, changed, or
+ * cleared, with nothing open. An element it does not narrow stays as it is.
+ *
+ * What is set stays when the definition that is shown changes under it, as when a definition
+ * that is being written is looked at again: it goes on narrowing whatever the parameter of
+ * that ID is bound to now, as long as there is one of the same kind.
  */
 export function ReportElements({ definition, source, sourceKey }: { definition: ReportDefinition; source: ReportSource; sourceKey: string }) {
-  const periods = periodsOf(definition)
+  const parameters = parametersOf(definition)
   const [applied, setApplied] = useState<ReportValues>({})
-
-  const valuesOf: ValuesOf = (query) => {
-    const narrowing = periods.filter(
-      (period) => applied[period.id] !== undefined && period.bindings.some((binding) => binding?.query === query),
-    )
-    return narrowing.length === 0 ? undefined : Object.fromEntries(narrowing.map((period) => [period.id, applied[period.id]]))
-  }
+  const valuesOf: ValuesOf = (query) => valuesOfQuery(parameters, applied, query)
 
   // What is set is changed from what it is at that moment, and stays the very same when nothing changes, so that nothing is read again for it.
-  const apply = (parameter: string, range: DateRange | undefined) =>
+  const apply = (parameter: string, value: ParameterValue | undefined) =>
     setApplied((current) => {
       const { [parameter]: was, ...others } = current
-      if (range === undefined) return was === undefined ? current : others
-      return range.from === was?.from && range.through === was?.through ? current : { ...others, [parameter]: range }
+      if (value === undefined) return was === undefined ? current : others
+      return sameValue(value, was) ? current : { ...others, [parameter]: value }
     })
 
   return (
     <div className="report">
-      {periods.length > 0 && <ReportParameters periods={periods} applied={applied} onApply={apply} />}
+      {parameters.length > 0 && (
+        <ReportParameters parameters={parameters} applied={applied} onApply={apply} source={source} sourceKey={sourceKey} />
+      )}
       <Element element={definition.root} source={source} sourceKey={sourceKey} valuesOf={valuesOf} />
     </div>
   )

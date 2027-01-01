@@ -54,6 +54,21 @@ internal sealed partial class PostgresSqlDialect(Func<string> shapeSchema) : ISq
     /// </summary>
     internal const string RefusalMark = "AbcDw: ";
 
+    // A whole number is written as a bigint whatever its size: PostgreSQL would take 365 for an
+    // integer and 3000000000 for a bigint, and a view cannot be given a column of another type.
+    // A negative decimal stands in brackets, so that a minus sign before the tag does not make
+    // a comment of the two.
+    public string Literal(object value) => value switch
+    {
+        string text => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'",
+        bool flag => flag ? "TRUE" : "FALSE",
+        long number => $"CAST({number.ToString(CultureInfo.InvariantCulture)} AS bigint)",
+        decimal number when number < 0 => $"({number.ToString(CultureInfo.InvariantCulture)})",
+        decimal number => number.ToString(CultureInfo.InvariantCulture),
+        DateOnly date => $"CAST('{date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}' AS date)",
+        _ => throw new NotSupportedException($"A value of type {value?.GetType().Name ?? "null"} cannot be written in SQL here."),
+    };
+
     // A flat shape can be kept as one of the types of shapes PostgreSQL has by itself, point,
     // path, or polygon, which PostGIS turns into its own, and a shape on the earth can arrive
     // from a SQL Server as a flat one. For a column that is of the type of its kind already

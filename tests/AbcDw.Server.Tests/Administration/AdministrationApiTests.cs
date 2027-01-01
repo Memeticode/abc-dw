@@ -32,7 +32,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "connection", "data_source", "data_source_database", "dataset", "dataset_column", "dataset_column_comment",
         "data_source_description", "dataset_description",
         "directory_connection", "data_source_directory", "file_dataset", "file_dataset_column", "dataset_file",
-        "dataset_load",
+        "dataset_load", "dataset_rejected_file", "file_dataset_folder", "dataset_archived_file",
     ];
 
     /// <summary>The tables of its own that AbcDw keeps in the registry of transformations.</summary>
@@ -45,7 +45,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "transformation_constraint", "transformation_constraint_column", "transformation_constraint_target",
         "transformation_change_clearing",
         "refresh_run", "refresh_execution", "transformation_publication", "refresh_cancel_request",
-        "refresh_run_type", "refresh_execution_load",
+        "refresh_run_type", "refresh_execution_load", "transformation_earlier_value",
         "refresh_schedule", "refresh_schedule_change", "refresh_schedule_occurrence",
         "transformation_tag", "transformation_tag_assignment", "transformation_change_tag",
     ];
@@ -74,6 +74,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         "report_registry.report_revision",
         "deployment_registry.environment",
         "deployment_registry.secret",
+        "deployment_registry.environment_variable",
         .. AgentTables.Select(table => $"agent_registry.{table}"),
     ];
 
@@ -158,7 +159,7 @@ public sealed class AdministrationApiTests(ApiFixture api) : ApiTests(api)
         Assert.Equal(ReferenceTables, Texts(schemas[7]!["tables"]));
         Assert.Equal(["object", "object_revision"], Texts(schemas[8]!["tables"]));
         Assert.Equal(["report", "report_revision"], Texts(schemas[9]!["tables"]));
-        Assert.Equal(["environment", "secret"], Texts(schemas[10]!["tables"]));
+        Assert.Equal(["environment", "secret", "environment_variable"], Texts(schemas[10]!["tables"]));
         Assert.Equal(AccessTables, Texts(schemas[11]!["tables"]));
         Assert.Equal(AgentTables, Texts(schemas[12]!["tables"]));
         Assert.All(schemas.Take(4), schema => Assert.Empty(schema!["tables"]!.AsArray()));

@@ -14,10 +14,14 @@ namespace AbcDw.Reporting;
 /// </para>
 /// <para>
 /// A report says the version of the format it is written in, and is read and written by
-/// the rules of that version. Version 1 has no parameters. Version 2 says its
-/// <c>parameters</c>, after its title, also when it has none. A report is never moved from
-/// one version to another by being read and written: one that was kept in version 1 is
-/// written again exactly as it was.
+/// the rules of that version. Version 1 has no parameters. Versions 2 and 3 say their
+/// <c>parameters</c>, after the title, also when there are none. In version 2 a parameter
+/// is a <c>dateRange</c> and a binding says its <c>field</c>. In version 3 a parameter is a
+/// <c>selection</c>, which says its <c>population</c>, or a <c>dateRange</c>, and a binding
+/// says its <c>path</c> and, where the path is of more than one field, whether it asks for
+/// a match, as <c>requireMatch</c>. A report is never moved from one version to another by
+/// being read and written: one that was kept in version 1 is written again exactly as it
+/// was.
 /// </para>
 /// <para>
 /// Reading takes only what writing gives, and refuses the rest in place of passing over it,
@@ -60,7 +64,7 @@ public static class ReportDocument
         private static readonly string[] OfMetric = ["title", "query", "node", "output", "format"];
         private static readonly string[] OfTable = ["title", "query", "levels"];
         private static readonly string[] OfVersion1 = ["schemaVersion", "id", "title", "queries", "root"];
-        private static readonly string[] OfVersion2 = ["schemaVersion", "id", "title", "parameters", "queries", "root"];
+        private static readonly string[] OfLaterVersions = ["schemaVersion", "id", "title", "parameters", "queries", "root"];
 
         private readonly List<ReportError> _errors = [];
 
@@ -86,9 +90,9 @@ public static class ReportDocument
 
             // A report whose version cannot be told is read by the rules of the latest, so that its version is what is told of.
             var said = Said(
-                element, "$", null, "A report", written is 1 ? OfVersion1 : OfVersion2,
+                element, "$", null, "A report", written is 1 ? OfVersion1 : OfLaterVersions,
                 name => written is 1 && name == "parameters"
-                    ? "A report of version 1 of the format does not say 'parameters'. One that declares parameters says schemaVersion 2."
+                    ? "A report of version 1 of the format does not say 'parameters'. One that declares parameters says schemaVersion 2 or 3."
                     : null);
             if (said is null)
             {
@@ -107,11 +111,11 @@ public static class ReportDocument
             var id = Text(said, "id", "$", null, "A report");
             var title = Text(said, "title", "$", null, "A report");
             var parameters = new List<ReportParameter>();
-            if (written is not 1 && (written is 2 || said.ContainsKey("parameters")))
+            if (written is not 1 && (written is not null || said.ContainsKey("parameters")))
             {
-                foreach (var (item, at) in Items(said, "parameters", "$", null, "A report of version 2 of the format"))
+                foreach (var (item, at) in Items(said, "parameters", "$", null, written is null ? "A report" : $"A report of version {written} of the format"))
                 {
-                    if (Parameter(item, at) is { } parameter)
+                    if (Parameter(item, at, written ?? ReportDefinition.CurrentSchemaVersion) is { } parameter)
                     {
                         parameters.Add(parameter);
                     }
@@ -143,7 +147,8 @@ public static class ReportDocument
                 : new() { SchemaVersion = written ?? 1, Id = id ?? "", Title = title ?? "", Parameters = parameters, Queries = queries, Root = root };
         }
 
-        private ReportParameter? Parameter(JsonElement element, string path)
+        /// <summary>A parameter, as the version of the format the report is written in says one.</summary>
+        private ReportParameter? Parameter(JsonElement element, string path, int version)
         {
             if (element.ValueKind is not JsonValueKind.Object)
             {
@@ -153,40 +158,87 @@ public static class ReportDocument
 
             var id = element.TryGetProperty("id", out var named) && named.ValueKind is JsonValueKind.String ? named.GetString() : null;
             var what = id is null ? "A parameter" : $"Parameter '{id}'";
-            var isRange = false;
+            var kinds = version < 3 ? "dateRange" : "selection, or dateRange";
+            string? kindSaid = null;
             if (!element.TryGetProperty("kind", out var kind))
             {
-                Fail(ReportErrorCode.MissingKind, $"{path}.kind", null, $"{what} does not say its kind: dateRange.");
+                Fail(ReportErrorCode.MissingKind, $"{path}.kind", null, $"{what} does not say its kind: {kinds}.");
             }
-            else if (kind.ValueKind is JsonValueKind.String && kind.GetString() is "dateRange")
+            else if (kind.ValueKind is JsonValueKind.String && kind.GetString() is "dateRange" or "selection" && (version >= 3 || kind.GetString() is "dateRange"))
             {
-                isRange = true;
+                kindSaid = kind.GetString();
             }
             else
             {
                 Fail(
                     ReportErrorCode.UnknownKind, $"{path}.kind", null,
-                    $"{what} says a kind there is not, {kind.GetRawText()}. A parameter is a dateRange.");
+                    version < 3 && kind.ValueKind is JsonValueKind.String && kind.GetString() is "selection"
+                        ? $"{what} is a selection, which version {version} of the format does not have: a parameter is a dateRange there. A report that declares a selection says schemaVersion 3."
+                        : $"{what} says a kind there is not, {kind.GetRawText()}. A parameter is a {(version < 3 ? "dateRange" : "selection or a dateRange")}.");
             }
 
-            var said = Said(element, path, null, what, ["id", "kind", "label", "bindings"])!;
+            // What cannot be told of its kind is read as the kind that says the most, so that only its kind is told of.
+            var isSelection = kindSaid is "selection" || (kindSaid is null && version >= 3 && element.TryGetProperty("population", out _));
+            var said = Said(
+                element, path, null, what, isSelection ? ["id", "kind", "label", "population", "bindings"] : ["id", "kind", "label", "bindings"],
+                name => name == "population" ? $"{what} does not say 'population'. A selection says the population whose entities are chosen." : null)!;
             Text(said, "id", path, null, what);
             var label = Text(said, "label", path, null, what);
+            var population = isSelection ? Text(said, "population", path, null, what) : null;
             var bindings = new List<ParameterBinding>();
             var ofBinding = $"A binding of {Lower(what)}";
             foreach (var (item, at) in Items(said, "bindings", path, null, what))
             {
-                if (Said(item, at, null, ofBinding, ["query", "field"]) is { } binding)
+                if (version < 3)
                 {
+                    if (Said(
+                            item, at, null, ofBinding, ["query", "field"],
+                            name => name is "path" or "requireMatch"
+                                ? $"{ofBinding} does not say '{name}' in version {version} of the format, where it says: query, field. A report that binds by a path says schemaVersion 3."
+                                : null) is { } binding)
+                    {
+                        bindings.Add(new()
+                        {
+                            Query = Text(binding, "query", at, null, ofBinding) ?? "",
+                            Path = Text(binding, "field", at, null, ofBinding) ?? "",
+                        });
+                    }
+                }
+                else if (Said(
+                             item, at, null, ofBinding, ["query", "path", "requireMatch"],
+                             name => name == "field" ? $"{ofBinding} does not say 'field' in version 3 of the format. It says the way as its path: query, path, requireMatch." : null)
+                         is { } binding)
+                {
+                    bool? requireMatch = null;
+                    if (binding.TryGetValue("requireMatch", out var match))
+                    {
+                        if (match.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            requireMatch = match.GetBoolean();
+                        }
+                        else
+                        {
+                            Fail(
+                                ReportErrorCode.InvalidValue, $"{at}.requireMatch", null,
+                                $"{ofBinding} says requireMatch as something that is neither true nor false.");
+                        }
+                    }
+
                     bindings.Add(new()
                     {
                         Query = Text(binding, "query", at, null, ofBinding) ?? "",
-                        Field = Text(binding, "field", at, null, ofBinding) ?? "",
+                        Path = Text(binding, "path", at, null, ofBinding) ?? "",
+                        RequireMatch = requireMatch,
                     });
                 }
             }
 
-            return isRange ? new DateRangeParameter { Id = id ?? "", Label = label ?? "", Bindings = bindings } : null;
+            return kindSaid switch
+            {
+                "dateRange" => new DateRangeParameter { Id = id ?? "", Label = label ?? "", Bindings = bindings },
+                "selection" => new SelectionParameter { Id = id ?? "", Label = label ?? "", Population = population ?? "", Bindings = bindings },
+                _ => null,
+            };
         }
 
         private ReportQuery? Query(JsonElement element, string path)
@@ -438,7 +490,9 @@ public static class ReportDocument
             writer.WriteString("id", report.Id);
             writer.WriteString("title", report.Title);
 
-            // Version 1 says no parameters. They are written all the same when such a report has some, so that nothing it holds is lost: it is then no report that is read back.
+            // Version 1 says no parameters. They are written all the same when such a report has some, so that nothing it
+            // holds is lost: it is then no report that is read back. The same goes for what a version does not say of a
+            // parameter: a selection, or whether a match is asked for, in version 2.
             if (report.SchemaVersion >= 2 || report.Parameters is { Count: > 0 })
             {
                 writer.WriteStartArray("parameters");
@@ -446,22 +500,34 @@ public static class ReportDocument
                 {
                     writer.WriteStartObject();
                     writer.WriteString("id", parameter.Id);
-                    if (parameter is DateRangeParameter range)
+                    writer.WriteString("kind", parameter is SelectionParameter ? "selection" : "dateRange");
+                    writer.WriteString("label", parameter.Label);
+                    if (parameter is SelectionParameter selection)
                     {
-                        writer.WriteString("kind", "dateRange");
-                        writer.WriteString("label", range.Label);
-                        writer.WriteStartArray("bindings");
-                        foreach (var binding in range.Bindings ?? [])
-                        {
-                            writer.WriteStartObject();
-                            writer.WriteString("query", binding.Query);
-                            writer.WriteString("field", binding.Field);
-                            writer.WriteEndObject();
-                        }
-
-                        writer.WriteEndArray();
+                        writer.WriteString("population", selection.Population);
                     }
 
+                    writer.WriteStartArray("bindings");
+                    foreach (var binding in parameter.Bindings ?? [])
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("query", binding.Query);
+                        writer.WriteString(report.SchemaVersion >= 3 ? "path" : "field", binding.Path);
+
+                        // In version 3 a path of more than one field always says whether it asks for a match: what is not said is true.
+                        if (binding.RequireMatch is { } said)
+                        {
+                            writer.WriteBoolean("requireMatch", said);
+                        }
+                        else if (report.SchemaVersion >= 3 && binding.Steps.Length > 1)
+                        {
+                            writer.WriteBoolean("requireMatch", true);
+                        }
+
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndArray();
                     writer.WriteEndObject();
                 }
 

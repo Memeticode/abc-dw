@@ -231,9 +231,98 @@ export const administrationKeys = {
   databaseState: ['administration', 'database', 'state'] as const,
   shapes: ['administration', 'database', 'shapes'] as const,
   environment: ['administration', 'environment'] as const,
+  environmentVariables: ['administration', 'environment-variables'] as const,
+  environmentVariableChanges: ['administration', 'environment-variables', 'changes'] as const,
   secrets: ['administration', 'secrets'] as const,
   agent: ['administration', 'agent'] as const,
 }
+
+/** The kinds of value an environment variable can hold. */
+export const environmentVariableKinds = ['Text', 'Integer', 'Decimal', 'Date', 'Boolean'] as const
+
+export type EnvironmentVariableKind = (typeof environmentVariableKinds)[number]
+
+/** The longest name an environment variable can have. */
+export const maxEnvironmentVariableNameLength = 60
+
+/** The most characters the value of an environment variable can have. */
+export const maxEnvironmentVariableValueLength = 2000
+
+/** What is said of an environment variable when it is set: all of it but its name. */
+export interface EnvironmentVariableSettings {
+  kind: EnvironmentVariableKind
+  /** The value, as a value of the kind is written: a date as 2026-07-01, a number with a point before its decimals, true or false. */
+  value: string
+  /** What the variable is for, or null for none. */
+  description: string | null
+}
+
+/**
+ * A named value of this deployment, which differs from one deployment to the next, such as how
+ * many days of orders are kept. It is no secret: every value it had is kept and shown.
+ */
+export interface EnvironmentVariable extends EnvironmentVariableSettings {
+  name: string
+  /** How many times it has been changed, counting when it was made. */
+  revision: number
+  changedAt: string
+  changedBy: string | null
+  /**
+   * What names it, with the tag {env:name}: transformations and their validations in their SQL, and data
+   * sources of files in a directory. While there is one, the variable is not removed, and while SQL names
+   * it, it keeps its kind.
+   */
+  usedBy: EnvironmentVariableUse[]
+}
+
+/** Something that names an environment variable: the SQL of a transformation or a validation, or a directory of a source of files. */
+export interface EnvironmentVariableUse {
+  /** The transformation, or the one the validation is of. Null when a data source names the variable. */
+  transformationId: string | null
+  /** The number of the validation, or null when it is the SQL of the transformation itself. */
+  validationNumber: number | null
+  /** The data source of files whose directory or folder names the variable, or null when SQL does. */
+  dataSourceId: string | null
+}
+
+/** One change to an environment variable: what it was given, or that it was removed. */
+export interface EnvironmentVariableChange {
+  name: string
+  revision: number
+  /** Whether the change removed the variable. Its kind, value, and description are then null. */
+  isRemoved: boolean
+  kind: EnvironmentVariableKind | null
+  value: string | null
+  description: string | null
+  changedAt: string
+  changedBy: string | null
+  /** Why the change was made, when that was said. */
+  comment: string | null
+}
+
+const variablePath = (name: string) => `/administration/environment/variables/${encodeURIComponent(name)}`
+
+/** The environment variables there are, in order of their names. */
+export const listEnvironmentVariables = () => api.get<EnvironmentVariable[]>('/administration/environment/variables')
+
+/** Every change to every environment variable, the latest first. */
+export const getEnvironmentVariableChanges = () =>
+  api.get<EnvironmentVariableChange[]>('/administration/environment/variables/changes')
+
+/** What setting an environment variable would do. */
+export const previewSetEnvironmentVariable = (name: string, settings: EnvironmentVariableSettings) =>
+  api.put<Preview>(`${variablePath(name)}?preview=true`, settings)
+
+/** Sets an environment variable: makes one of that name, or gives the one there is what is said. */
+export const setEnvironmentVariable = (name: string, settings: EnvironmentVariableSettings, why = '') =>
+  api.put<EnvironmentVariable>(variablePath(name), { ...settings, comment: why.trim() === '' ? undefined : why })
+
+/** What removing an environment variable would do. */
+export const previewRemoveEnvironmentVariable = (name: string) => api.delete<Preview>(`${variablePath(name)}?preview=true`)
+
+/** Removes an environment variable. What it was stays among the changes. */
+export const removeEnvironmentVariable = (name: string, why = '') =>
+  api.delete<void>(`${variablePath(name)}${why.trim() === '' ? '' : `?comment=${encodeURIComponent(why)}`}`)
 
 const secretPath = (name: string) => `/administration/secrets/${encodeURIComponent(name)}`
 

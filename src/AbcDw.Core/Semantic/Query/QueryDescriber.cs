@@ -13,6 +13,12 @@ namespace AbcDw.Semantic;
 /// that row, and one that follows a field starts anew, from what the row leads to.
 /// </para>
 /// <para>
+/// A path filter of the context narrows what the members lead to, by the fields it names. It
+/// is found in the model once, before any node is described, and goes with the query from
+/// there: unchanged to the members of a row, and a step further to what a row leads to
+/// through a field the path goes through, or through a field worked out from that one.
+/// </para>
+/// <para>
 /// Nothing stops at the first fault: a query is walked to its end, so that all that is wrong
 /// with it is told at once. A node whose population cannot be found is not looked into, since
 /// nothing it asks for can be told then, and its children are still walked.
@@ -24,8 +30,11 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     private readonly HashSet<string> _nodeIds = new(StringComparer.Ordinal);
     private readonly HashSet<QueryNode> _underWay = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>What a child is told of the node above it: the node, its entity, the members of one of its rows, and the nodes down to it.</summary>
-    private sealed record Above(QueryNode Node, Population? Entity, QueryMembers? RowMembers, IReadOnlyList<string> RowPath);
+    /// <summary>The path filters of the context that were found in the model, in the order the context has them.</summary>
+    private readonly List<QueryPathFound> _pathFilters = [];
+
+    /// <summary>What a child is told of the node above it: the node, its entity, the members of one of its rows, the nodes down to it, and the path filters that apply to what a member of it leads to.</summary>
+    private sealed record Above(QueryNode Node, Population? Entity, QueryMembers? RowMembers, IReadOnlyList<string> RowPath, QueryPaths Paths);
 
     public QueryDescription Describe(SemanticQuery query)
     {
@@ -40,7 +49,25 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             root = DescribeNode(query.Root, "$.root", above: null, via: null, viaPath: null);
         }
 
-        return _errors.Count > 0 ? new() { Errors = [.. _errors] } : new() { Root = root };
+        return _errors.Count > 0
+            ? new() { Errors = [.. _errors] }
+            : new()
+            {
+                Root = root,
+                PathFilters = _pathFilters
+                    .Select(path => new QueryPathDescription(
+                        path.Filter.Id,
+                        path.Steps
+                            .Select(step => new QueryPathStep(
+                                step.Field.Id,
+                                step.Owner.SingularId,
+                                step.Members.SingularId,
+                                SemanticModel.ChainOf(step.Owner, step.Field).Skip(1).Select(source => source.Id).ToArray()))
+                            .ToArray(),
+                        path.About.SingularId,
+                        path.Filter.RequireMatch))
+                    .ToArray(),
+            };
     }
 
     private void Fail(string code, string path, string? node, string message) => _errors.Add(new(code, path, node, message));
@@ -84,16 +111,20 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
 
         var asked = ResolveSource(node, path);
 
-        // The members the node's rows are made from, before it tells them apart.
+        // The members the node's rows are made from, before it tells them apart, and what the path filters of the
+        // context narrow of what each of them leads to.
         QueryMembers? members;
+        QueryPaths paths;
         if (via is null)
         {
-            var narrowing = CheckContext(asked);
-            members = asked is null ? null : new() { Entity = asked.SingularId, Context = narrowing };
+            (var narrowing, paths) = CheckContext(asked);
+            members = asked is null
+                ? null
+                : new() { Entity = asked.SingularId, Context = narrowing, Matches = MatchesOf(paths, asked, ofTheRoot: true) };
         }
         else
         {
-            members = MembersOfChild(node, path, asked, above!, via, viaPath!);
+            members = MembersOfChild(node, path, asked, above!, via, viaPath!, out paths);
         }
 
         if (node.Filter is not null && asked is not null
@@ -130,7 +161,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             case MemberQueryNode ofMembers:
                 rows = QueryRows.EachMember;
                 rowMembers = members?.WithinRowOf(id, [], isMember: true);
-                DescribeFields(ofMembers, path, asked, Output, columns, identity);
+                DescribeFields(ofMembers, path, asked, paths, Output, columns, identity);
                 break;
 
             case AggregateQueryNode aggregate:
@@ -170,7 +201,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         }
 
         IReadOnlyList<string> rowPath = [.. above?.RowPath ?? [], id];
-        var here = new Above(node, asked, rowMembers, rowPath);
+        var here = new Above(node, asked, rowMembers, rowPath, paths);
         var children = new List<QueryChildDescription>();
         for (var at = 0; at < node.Children.Count; at++)
         {
@@ -198,6 +229,8 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                 RowPath = rowPath,
                 Identity = identity,
                 Members = members,
+                Paths = paths.All.Select(each => new QueryPathAt(each.Path.Filter.Id, each.Remaining, each.InheritedFrom)).ToArray(),
+                PathsFound = paths,
                 Columns = columns,
                 Sorts = node.Sorts,
                 Children = children,
@@ -238,12 +271,17 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         }
     }
 
-    /// <summary>Checks what narrows the query from outside, and gives the IDs of what does.</summary>
-    private IReadOnlyList<string> CheckContext(Population? root)
+    /// <summary>
+    /// Checks what narrows the query from outside. Gives the IDs of the restrictions and
+    /// filters that narrow the members the root starts from, and the path filters that narrow
+    /// what those members lead to. All of it is checked, whether or not the query reads what
+    /// it narrows: nothing is asked with something of the context left out.
+    /// </summary>
+    private (IReadOnlyList<string> Narrowing, QueryPaths Paths) CheckContext(Population? root)
     {
         if (context is null)
         {
-            return [];
+            return ([], QueryPaths.None);
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -295,13 +333,182 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
 
         Each(context.Restrictions, "restrictions", "restriction");
         Each(context.Filters, "filters", "filter");
-        return narrowing;
+
+        var pathFilters = context.PathFilters ?? [];
+        for (var at = 0; at < pathFilters.Count; at++)
+        {
+            if (FindPath(pathFilters[at], at, root, ids) is { } found)
+            {
+                _pathFilters.Add(found);
+            }
+        }
+
+        return (narrowing, QueryPaths.At(_pathFilters));
     }
 
+    /// <summary>
+    /// Finds one path filter of the context in the model: each field it names on the entity
+    /// the step before leads to, from the entity of the root on, and its condition as one
+    /// about a member of the collection the last field leads to. Null, with what is wrong
+    /// told, when it cannot be found. A way is never guessed at, and a filter that cannot
+    /// be found is in the way of the whole query.
+    /// </summary>
+    /// <param name="at">Its place among the path filters of the context.</param>
+    /// <param name="ids">The IDs the context has used so far.</param>
+    private QueryPathFound? FindPath(QueryPathFilter? filter, int at, Population? root, HashSet<string> ids)
+    {
+        var where = $"$context.pathFilters[{at}]";
+        if (filter is null)
+        {
+            Fail(QueryErrorCode.MissingProperty, where, null, "A path filter of the context is missing.");
+            return null;
+        }
+
+        var named = CheckId("a path filter of the context", filter.Id, $"{where}.id", null);
+        if (named && !ids.Add(filter.Id))
+        {
+            Fail(
+                QueryErrorCode.DuplicateContextId, $"{where}.id", null,
+                $"More than one restriction, filter, or path filter of the context has the ID '{filter.Id}'.");
+            named = false;
+        }
+
+        if (root is null)
+        {
+            return null;
+        }
+
+        var what = $"Path filter '{filter.Id}' of the context";
+        if (filter.Through is not { Count: > 0 } through)
+        {
+            Fail(
+                QueryErrorCode.EmptyPath, $"{where}.through", null,
+                $"{what} names no field to follow. A path filter is about what an entity of the root leads to: it names the " +
+                $"fields that lead there from entity '{root.SingularId}', in order. What is about that entity itself is a filter of the context.");
+            return null;
+        }
+
+        var followed = QueryPaths.Follow(model, root, through);
+        if (followed.Fault is { } fault)
+        {
+            var step = followed.FailedAt!.Value;
+            var id = through[step];
+            var stepAt = $"{where}.through[{step}]";
+            var stopped = followed.End;
+            var of = $"entity '{stopped.SingularId}'";
+
+            // Where a path can go on from here, for whoever wrote the step.
+            var leads = stopped.EntityPopulationFields.Select(each => each.Id).ToArray();
+            var goesOn = leads.Length == 0
+                ? $"No field of {of} leads to many entities, so a path ends before it."
+                : $"The fields of {of} that lead to many entities are: {string.Join(", ", leads)}.";
+            switch (fault)
+            {
+                case QueryPathFault.UnknownPopulation:
+                    Fail(
+                        QueryErrorCode.UnknownPopulation, stepAt, null,
+                        $"{what} follows field '{id}' of {of}, which leads to population " +
+                        $"'{stopped.EntityPopulationFields.First(each => each.Id == id).Target}', and the model has no such population.");
+                    break;
+
+                case QueryPathFault.NoField:
+                    Fail(QueryErrorCode.UnknownPathStep, stepAt, null, $"{what} names no field at step {step + 1} of its path. {goesOn}");
+                    break;
+
+                case QueryPathFault.SeveralFields:
+                    Fail(
+                        QueryErrorCode.UnknownPathStep, stepAt, null,
+                        $"{what} names '{id}' as one step of its path, which is a way through several fields. A step names one field: " +
+                        $"{string.Join(", then ", id!.Split('.').Select(part => $"'{part}'"))}.");
+                    break;
+
+                case QueryPathFault.Value:
+                    Fail(
+                        QueryErrorCode.PathStepNotCollection, stepAt, null,
+                        $"{what} follows field '{id}' of {of}, which is a value and leads nowhere. A step of a path is a field that " +
+                        $"leads to many entities, and what one of them has is asked in the condition. {goesOn}");
+                    break;
+
+                case QueryPathFault.LeadsToOne:
+                    var key = model.FindBySingular(stopped.EntityRelationFields.First(each => each.Id == id).Target)?.KeyFields.FirstOrDefault();
+                    Fail(
+                        QueryErrorCode.PathStepNotCollection, stepAt, null,
+                        $"{what} follows field '{id}' of {of}, which leads to one entity. A step of a path is a field that leads to " +
+                        "many entities. A field that leads to one entity is followed in the condition" +
+                        (key is null ? ". " : $", as in {id}.{key}. ") + goesOn);
+                    break;
+
+                default:
+                    Fail(
+                        QueryErrorCode.UnknownPathStep, stepAt, null,
+                        $"{what} follows field '{id}' of {of}, which the entity does not have. {goesOn}");
+                    break;
+            }
+
+            return null;
+        }
+
+        var steps = followed.Steps;
+        var entity = followed.End;
+        if (filter.Condition is null)
+        {
+            Fail(QueryErrorCode.MissingProperty, $"{where}.condition", null, $"{what} has no condition.");
+            return null;
+        }
+
+        var condition = $"The condition of path filter '{filter.Id}' of the context";
+        if (!CheckCondition(entity, filter.Condition, $"{where}.condition", null, condition))
+        {
+            return null;
+        }
+
+        // The condition is about one member, and reads nothing that would itself be narrowed along a path.
+        if (model.ManyReadBy(entity, filter.Condition) is var (owner, field, by))
+        {
+            Fail(
+                QueryErrorCode.PathConditionAcrossCollection, $"{where}.condition", null,
+                $"{condition} reads field '{field}' of entity '{owner.SingularId}', which leads to many entities" +
+                (by is null ? "" : $", by way of {by}") +
+                $". It is about one entity '{entity.SingularId}' of the collection its path ends at, and reads what that entity has " +
+                "and what the entity leads to one of. A condition that reads another collection is not asked along a path yet.");
+            return null;
+        }
+
+        return named ? new(filter, at, steps) : null;
+    }
+
+    /// <summary>
+    /// The collections members lead to at least one member of: every collection a path filter
+    /// goes on through from them, and for the members the root starts from, those a path
+    /// filter that asks for a match starts with. Each with every filter that narrows it.
+    /// </summary>
+    private static IReadOnlyList<QueryMatch> MatchesOf(QueryPaths paths, Population entity, bool ofTheRoot) => paths.Next()
+        .Where(next => !ofTheRoot || next.IsRequired)
+        .Select(next => new QueryMatch(next.Field.Id, paths.Through(entity, next.Field).All.Select(each => each.Path.Filter.Id).ToArray()))
+        .ToArray();
+
+    /// <summary>What a row leads to through a field, with what the path filters that go through the field leave of it.</summary>
+    /// <param name="members">The population of the entities the field leads to.</param>
+    /// <param name="paths">The path filters that apply to those entities: those of the row, a step further.</param>
+    private static QueryMembers LedTo(Population members, string node, string through, QueryPaths paths) => new()
+    {
+        Entity = members.SingularId,
+        Start = new(node, through),
+        PathFilters = paths.Here.Select(each => each.Path.Filter.Id).ToArray(),
+        Matches = MatchesOf(paths, members, ofTheRoot: false),
+    };
+
     /// <summary>The members a child starts from, which depends on how it hangs under the row above.</summary>
-    private QueryMembers? MembersOfChild(QueryNode node, string path, Population? asked, Above above, QueryChild via, string viaPath)
+    /// <param name="paths">
+    /// The path filters that apply to what a member of the child leads to: those of the row
+    /// above where the child has the members of that row, and those that go through the
+    /// field, a step further, where the child is what the row leads to.
+    /// </param>
+    private QueryMembers? MembersOfChild(
+        QueryNode node, string path, Population? asked, Above above, QueryChild via, string viaPath, out QueryPaths paths)
     {
         var id = node.Id;
+        paths = QueryPaths.None;
 
         // What is gone on with after a refusal, so that the rest of the node can still be checked.
         QueryMembers? Alone() => asked is null ? null : new() { Entity = asked.SingularId };
@@ -332,6 +539,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     return Alone();
                 }
 
+                paths = above.Paths;
                 return above.RowMembers ?? Alone();
 
             case QueryChildScope.Related:
@@ -375,8 +583,14 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                     return Alone();
                 }
 
-                // What the row leads to through the field: the one entity, or the many the field leads to.
-                return new() { Entity = target, Start = new(above.Node.Id, via.Through) };
+                // What the row leads to through the field: the one entity, or the many the field leads to, and of those
+                // what the path filters that go through the field leave. A field that leads to one entity is on no path.
+                if (above.Entity.EntityPopulationFields.FirstOrDefault(each => each.Id == via.Through) is { } many)
+                {
+                    paths = above.Paths.Through(above.Entity, many);
+                }
+
+                return LedTo(asked, above.Node.Id, via.Through, paths);
 
             default:
                 Fail(QueryErrorCode.UnknownScope, $"{viaPath}.scope", id, $"Node '{id}' hangs under the row above it in a way there is not.");
@@ -417,6 +631,7 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         MemberQueryNode node,
         string path,
         Population? asked,
+        QueryPaths paths,
         Func<string?, string, bool> output,
         List<QueryColumn> columns,
         List<QueryIdentity> identity)
@@ -472,8 +687,10 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
                 continue;
             }
 
-            // A member has its own key, and a count of the members it leads to, whatever else it lacks.
-            var related = RelatedOf(asked, steps, id, out var isCount);
+            // A member has its own key, and a count of the members it leads to, whatever else it lacks: by the way
+            // through the field that leads to them, or as a field an expression works out as such a count.
+            var related = RelatedOf(asked, steps, id, paths);
+            var isCount = model.CountsOwn(asked, steps);
             columns.Add(new()
             {
                 Id = field.Id,
@@ -499,22 +716,14 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
     }
 
     /// <summary>
-    /// Whether what a population says of all its members is how many there are, of all of
-    /// them or of those an expression takes: a number whichever members are asked, zero where
-    /// there are none.
-    /// </summary>
-    private static bool IsCount(Expression? expression) => expression is OperationExpression { Operation: "count" };
-
-    /// <summary>
     /// What a field of a member comes to when it is what is said of the members the member
     /// itself leads to: the way goes through a field of its entity that leads to many entities,
     /// straight away or once the expressions that work fields out as a way are followed. Null
     /// for any other field, and for one that reaches such entities only by way of another entity.
     /// </summary>
-    /// <param name="isCount">Whether what the population says is a count, which is a number for every member: zero for one that leads to none.</param>
-    private QueryRelatedDescription? RelatedOf(Population entity, IReadOnlyList<string> path, string node, out bool isCount)
+    /// <param name="paths">The path filters that apply to what a member of the node leads to.</param>
+    private QueryRelatedDescription? RelatedOf(Population entity, IReadOnlyList<string> path, string node, QueryPaths paths)
     {
-        isCount = false;
         var way = model.Unfold(entity, path);
         if (way.Circle is not null
             || way.Steps is not [var through, var said]
@@ -525,14 +734,13 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
             return null;
         }
 
-        isCount = IsCount(attribute.Expression);
         return new()
         {
             Through = through,
             Attribute = attribute.Id,
             DeclaredBy = members.Reference,
             IsWorkedOut = attribute.Expression is not null,
-            Members = new() { Entity = members.SingularId, Start = new(node, through) },
+            Members = LedTo(members, node, through, paths.Through(entity, many)),
         };
     }
 
@@ -611,14 +819,14 @@ internal sealed class QueryDescriber(SemanticModel model, QueryContext? context)
         (QueryMeasureDescription Measure, PopulationAttributeField Field)? Measure(QueryMeasure? measure, string where) =>
             DescribeMeasure(measure, where, id, asked, members, rowMembers, above, via);
 
-        static QueryColumn Of(string output, QueryMeasureDescription measure, PopulationAttributeField field) => new()
+        QueryColumn Of(string output, QueryMeasureDescription measure, PopulationAttributeField field) => new()
         {
             Id = output,
             Kind = field.Kind,
             Forms = field.Forms,
 
             // A count is a number whatever it counts, also when it counts nothing. Anything else can come to nothing.
-            Nullable = !IsCount(field.Expression),
+            Nullable = asked is null || !SemanticModel.IsCount(asked, field),
             Measure = measure,
         };
 

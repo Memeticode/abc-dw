@@ -124,23 +124,41 @@ public static class ReportErrorCode
     /// <summary>A report declares parameters and is written in a version of the format that has none.</summary>
     public const string ParametersNotInVersion = "ParametersNotInVersion";
 
-    /// <summary>A report declares more parameters than one, which is as many as it may for now.</summary>
+    /// <summary>A report of version 2 of the format declares more parameters than one, which is as many as that version has.</summary>
     public const string TooManyParameters = "TooManyParameters";
+
+    /// <summary>Two parameters of the report have the same ID.</summary>
+    public const string DuplicateParameterId = "DuplicateParameterId";
+
+    /// <summary>A parameter is of a kind that the version of the format the report is written in does not have: a selection in version 2.</summary>
+    public const string ParameterKindNotInVersion = "ParameterKindNotInVersion";
+
+    /// <summary>A selection names a population the model does not have.</summary>
+    public const string UnknownSelectionPopulation = "UnknownSelectionPopulation";
+
+    /// <summary>A selection names a population whose entities are not told apart by one field that holds a text or an integer.</summary>
+    public const string UnsupportedSelectionKey = "UnsupportedSelectionKey";
 
     /// <summary>A parameter is bound to no query.</summary>
     public const string NoBindings = "NoBindings";
 
-    /// <summary>A parameter is bound to the same query twice.</summary>
+    /// <summary>A parameter is bound to the same query twice by the same path, or twice at all in version 2 of the format.</summary>
     public const string DuplicateBinding = "DuplicateBinding";
 
-    /// <summary>A parameter is bound to a query that has a node about the entities of another population, which it cannot narrow yet.</summary>
+    /// <summary>A parameter of a report of version 2 is bound to a query that has a node about the entities of another population, which that version cannot narrow.</summary>
     public const string UnsupportedBindingScope = "UnsupportedBindingScope";
 
-    /// <summary>A parameter is bound to a field the entity of the query does not have.</summary>
+    /// <summary>A parameter is bound by a field an entity on its path does not have, or by no field at all.</summary>
     public const string UnknownBindingField = "UnknownBindingField";
 
-    /// <summary>A parameter is bound to a field of a kind it is not for: a period to a text.</summary>
+    /// <summary>A path goes on through a field that does not lead to many entities: a value, or a field that leads to one entity.</summary>
+    public const string BindingStepNotCollection = "BindingStepNotCollection";
+
+    /// <summary>A parameter is bound to a field of a kind it is not for: a period to a text, a selection to a field that leads to no entity of its population.</summary>
     public const string IncompatibleBindingField = "IncompatibleBindingField";
+
+    /// <summary>A binding says whether a match is needed where that is not said: for a path of one field, or in version 2 of the format.</summary>
+    public const string UnsupportedRequireMatch = "UnsupportedRequireMatch";
 
     // As a page is read with what a reader set
 
@@ -149,4 +167,16 @@ public static class ReportErrorCode
 
     /// <summary>A period ends before it starts.</summary>
     public const string ReversedRange = "ReversedRange";
+
+    /// <summary>A value is of another kind than its parameter takes: a period for a selection, keys for a period.</summary>
+    public const string IncompatibleValue = "IncompatibleValue";
+
+    /// <summary>A selection is given with no key in it. To choose nothing, the parameter is left out.</summary>
+    public const string EmptySelection = "EmptySelection";
+
+    /// <summary>A key is of another type than the key of the population: a number where its key is a text.</summary>
+    public const string InvalidKey = "InvalidKey";
+
+    /// <summary>A selection holds more keys than it may.</summary>
+    public const string TooManyKeys = "TooManyKeys";
 }

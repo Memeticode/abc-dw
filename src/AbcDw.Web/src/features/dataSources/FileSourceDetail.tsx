@@ -174,7 +174,7 @@ function Loaded({ source, dataset }: { source: DataSource; dataset: Dataset }) {
         />
       )}
 
-      {tab === 'files' && <DatasetFilesTab files={files} loads={loads} />}
+      {tab === 'files' && <DatasetFilesTab sourceId={source.id} files={files} loads={loads} />}
 
       {tab === 'definition' && (
         <div className="detail-body">
@@ -241,7 +241,7 @@ function Loaded({ source, dataset }: { source: DataSource; dataset: Dataset }) {
             }}
           />
 
-          <HowFilesAreRead files={files} />
+          <HowFilesAreRead sourceId={source.id} directory={source.directory ?? ''} files={files} />
         </div>
       )}
 

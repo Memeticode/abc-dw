@@ -395,6 +395,71 @@ public sealed class SemanticQueryDocumentTests
     }
 
     [Fact]
+    public void APathFilterOfAContextIsReadAndWrittenWithTheFieldsItIsFollowedBy()
+    {
+        const string text =
+            """
+            {
+              "restrictions": [{ "id": "known", "entity": "customer", "condition": "not-equals(name, \"nobody\")" }],
+              "pathFilters": [
+                { "id": "widget", "through": ["orders", "lines"], "condition": "equals(product.code, \"W\")" },
+                { "id": "december", "through": ["open-orders"], "condition": "greater-than-or-equals(placed-on, 2026-12-01)", "requireMatch": false }
+              ]
+            }
+            """;
+
+        var context = SemanticQueryDocument.ReadContext(text, out var errors);
+
+        Assert.Empty(errors);
+        Assert.NotNull(context);
+        Assert.Equal(["widget", "december"], context.PathFilters.Select(filter => filter.Id));
+        Assert.Equal(["orders", "lines"], context.PathFilters[0].Through);
+        Assert.Equal("equals", Assert.IsType<FunctionExpression>(context.PathFilters[0].Condition).Function);
+
+        // A path filter asks for a match where it does not say.
+        Assert.Equal([true, false], context.PathFilters.Select(filter => filter.RequireMatch));
+
+        // It is written with all it says, as a line or as a tree, and is read back the same.
+        var forReading = SemanticQueryDocument.Write(context, expressionsAsText: true);
+        using var written = System.Text.Json.JsonDocument.Parse(forReading);
+        Assert.Equal(
+            """{"id":"december","through":["open-orders"],"condition":"greater-than-or-equals(placed-on, 2026-12-01)","requireMatch":false}""",
+            System.Text.Json.JsonSerializer.Serialize(written.RootElement.GetProperty("pathFilters")[1]));
+        Assert.True(written.RootElement.GetProperty("pathFilters")[0].GetProperty("requireMatch").GetBoolean());
+        Assert.Equal(forReading, SemanticQueryDocument.Write(SemanticQueryDocument.ReadContext(forReading, out _)!, expressionsAsText: true));
+        var asTrees = SemanticQueryDocument.Write(context);
+        Assert.Contains("\"piece\": \"function\"", asTrees);
+        Assert.Equal(asTrees, SemanticQueryDocument.Write(SemanticQueryDocument.ReadContext(asTrees, out _)!));
+
+        // What is wrong with one is told with its path.
+        Assert.Null(SemanticQueryDocument.ReadContext(
+            """
+            {
+              "pathFilters": [
+                { "id": "a", "through": "orders", "condition": "is-open" },
+                { "id": "b", "through": ["orders", 2], "condition": "is-open", "requireMatch": "yes" },
+                { "id": "c", "condition": "is-open" },
+                { "id": "d", "through": ["orders"], "route": "orders" },
+                { "through": ["orders"], "condition": "status = open" }
+              ]
+            }
+            """,
+            out var wrong));
+        Assert.Equal(
+            [
+                (QueryErrorCode.InvalidValue, "$context.pathFilters[0].through"),
+                (QueryErrorCode.InvalidValue, "$context.pathFilters[1].through[1]"),
+                (QueryErrorCode.InvalidValue, "$context.pathFilters[1].requireMatch"),
+                (QueryErrorCode.MissingProperty, "$context.pathFilters[2].through"),
+                (QueryErrorCode.UnknownProperty, "$context.pathFilters[3].route"),
+                (QueryErrorCode.MissingProperty, "$context.pathFilters[3].condition"),
+                (QueryErrorCode.MissingProperty, "$context.pathFilters[4].id"),
+                (QueryErrorCode.InvalidExpression, "$context.pathFilters[4].condition"),
+            ],
+            wrong.Select(error => (error.Code, error.Path)));
+    }
+
+    [Fact]
     public void WhatIsWrongWithAQueryIsWrittenInThePlaceOfItsDescription()
     {
         var query = QueryFixtures.Parse(

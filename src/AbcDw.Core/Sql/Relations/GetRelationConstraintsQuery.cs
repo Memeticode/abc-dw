@@ -19,7 +19,16 @@ namespace AbcDw;
 /// <see cref="GetRelationsQuery"/> does not list either.
 /// </para>
 /// </remarks>
-public sealed record GetRelationConstraintsQuery(SqlObjectName Relation) : ISqlQuery<IReadOnlyList<SqlRelationConstraint>?>;
+public sealed record GetRelationConstraintsQuery(SqlObjectName Relation) : ISqlQuery<IReadOnlyList<SqlRelationConstraint>?>
+{
+    /// <summary>
+    /// Whether only the constraints that say which columns tell a row from every other are
+    /// read: the primary key and the unique constraints. Some engines are asked for the other
+    /// kinds apart, so whoever asks after keys often and shows no other constraint leaves
+    /// them out. False unless it is set.
+    /// </summary>
+    public bool KeysOnly { get; init; }
+}
 
 /// <summary>A rule the rows of a relation keep, as the database that holds the relation has it.</summary>
 /// <param name="Name">The constraint's name.</param>

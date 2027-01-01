@@ -730,7 +730,7 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         var failing = await Validations.GetRowsAsync(
             subject, plain.Number, 10, filters: [new SqlFilter(new("label"), SqlFilterOperator.Contains, "TW")]);
         Assert.Equal(new object?[][] { [2, "two", "two"] }, failing.Rows.Select(row => row.ToArray()));
-        Assert.Equal("abcdw_engineer", await OwnerAsync($"[validation].[{DataValidationView.Of(plain).Name.Name}]"));
+        Assert.Equal("abcdw_engineer", await OwnerAsync($"[validation].[{DataValidationView.NameOf(plain).Name}]"));
 
         async Task<(DataValidationOutcome, long?)> OutcomeAsync(int number)
         {
@@ -748,7 +748,7 @@ public sealed class SqlServerRoleTests(SqlServerFixture sqlServer) : IAsyncLifet
         await Transformations.RegisterAsync(asking);
         var view = $"transform.v_input_{asking.Id}";
         var load = $"transform.up_load_{asking.Id}";
-        var asRegistered = new DataTransformationInternalDefinition(asking, Controller.Dialect).LoadProcedure;
+        var asRegistered = new DataTransformationInternalDefinition(asking, Controller.Dialect, EnvironmentValues.None).LoadProcedure;
 
         // As it was before: what holds the user's SQL belongs to the owner of its schema, as
         // the tables do, and the load runs as whoever calls it.

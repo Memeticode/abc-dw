@@ -1,0 +1,60 @@
+node all: one row, at $.root
+  reads entity 'customer' from sales.customer as t0 (customer_no)
+    key: id = t0.customer_no Integer
+    works out for each row, from the members it leads to through orders, as r1
+      narrowed along path filter widget, which is followed through orders > lines
+      reads entity 'order' from sales.sale as r1 (customer_ref, sale_no)
+        key: id = r1.sale_no Integer
+        works out for each row, from the members it leads to through lines, as r1r1
+          narrowed along path filter widget, which is followed through orders > lines
+          reads entity 'line' from sales.sale_item as r1r1 (item_no, product_ref, sale_ref)
+            key: id = r1r1.item_no Integer
+            joins entity 'product' by way of product from sales.product as r1r1j1, where r1r1.product_ref = r1r1j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            leads back to the row by order: r1r1.sale_ref is r1.sale_no
+            meets path filter widget: equals(r1r1j1.code, :c0)
+          gives
+            count() Integer, which an expression makes of entities of population 'lines': zero for a row that leads to no member
+      counts each entity once when
+        sales.sale has one row for each (sale_no) and none empty: the database holds it to one row for each
+      members
+        leads back to the row by customer: r1.customer_ref is t0.customer_no
+        leads to at least one member through lines, as the path filters leave them: greater-than(count() of r1r1, :c1)
+      gives
+        count() Integer, which an expression makes of entities of population 'orders': zero for a row that leads to no member
+  counts each entity once when
+    sales.customer has one row for each (customer_no) and none empty: the database holds it to one row for each
+  members
+    starts from every row of the source
+    leads to at least one member through orders, as the path filters leave them: greater-than(count() of r1, :c2)
+  a row is told by
+    nothing: there is one
+  outputs
+    customers: Integer =
+      count() Integer, which is attribute 'customer-count' of population 'customers', over the row itself: once for all rows of the node, over
+        starts from every row of the source
+        leads to at least one member through orders, as the path filters leave them: greater-than(count() of r1, :c3)
+  ordered by
+  is read within
+    no row: it is the root
+made from
+  mapping customers: 6cddf8b90d30c704
+  mapping lines: 0ca760bf02d15d5c
+  mapping orders: f7b5e73d12a42d30
+  mapping products: b800c11d5a6f8782
+  population customers: b22c060c2c0eb808
+  population lines: c08fa2b941d5aefd
+  population orders: 325c3c50f849442d
+  population products: 46b7598b00638254
+  relation sales.customer: customer_no Int32
+  relation sales.product: code String
+  relation sales.sale: customer_ref Int32, sale_no Int32
+  relation sales.sale_item: item_no Int32, product_ref String, sale_ref Int32
+parameters of stated values
+  :c0 Text
+  :c1 Integer
+  :c2 Integer
+  :c3 Integer

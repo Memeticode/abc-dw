@@ -148,7 +148,18 @@ public sealed record SqlReadSource(SqlObjectName Relation, string Alias)
 /// <summary>A relation joined to what is read before it.</summary>
 /// <param name="To">The relation that is joined.</param>
 /// <param name="On">The condition that sets its rows against the rows read so far.</param>
-public sealed record SqlReadJoin(SqlReadSource To, SqlReadExpression On);
+public sealed record SqlReadJoin(SqlReadSource To, SqlReadExpression On)
+{
+    /// <summary>
+    /// Whether a row that finds nothing joined is left out. A join keeps every row unless
+    /// this is set: a row with nothing to join keeps its place, with nothing for what the
+    /// joined relation would give. Set, the read has only the rows that find something,
+    /// which is how a row is asked to have at least one of what is joined: the groups of a
+    /// relation that is taken together hold a row exactly for what has one. Such groups
+    /// need give nothing but what they are grouped by.
+    /// </summary>
+    public bool IsRequired { get; init; }
+}
 
 /// <summary>One thing the rows are ordered by.</summary>
 /// <param name="Output">The place of the output among <see cref="SqlRead.Outputs"/>.</param>

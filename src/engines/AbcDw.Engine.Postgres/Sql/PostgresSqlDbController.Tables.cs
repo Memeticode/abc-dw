@@ -182,7 +182,8 @@ public sealed partial class PostgresSqlDbController
                         THEN (((a.atttypmod - 4) & 2047) # 1024) - 1024 END,
                    CASE WHEN c.relkind IN ('r', 'p') THEN col_description(c.oid, a.attnum) END,
                    t.typname::text, own_shape.is_one AND NOT postgis.installed, own_shape.is_one AND postgis.installed,
-                   COALESCE((SELECT co.collisdeterministic FROM pg_collation co WHERE co.oid = a.attcollation), true)
+                   COALESCE((SELECT co.collisdeterministic FROM pg_collation co WHERE co.oid = a.attcollation), true),
+                   CASE WHEN a.attcollation NOT IN (0, 'default'::regcollation) THEN a.attcollation::text END
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -215,7 +216,13 @@ public sealed partial class PostgresSqlDbController
 
                 // PostgreSQL compares text character for character, unless the column has a
                 // collation that was made to take different text for the same.
-                ComparesExactly: reader.GetBoolean(13)),
+                ComparesExactly: reader.GetBoolean(13),
+
+                // A collation is told by the number the database knows it by, which no two have. The one a database
+                // has for text as it comes is told as none: set against a column of another, PostgreSQL compares
+                // by that other, so a column of the database's own is compared as it stands with any. Two columns
+                // of two others it refuses to compare until it is told by which.
+                Collation: reader.IsDBNull(14) ? null : reader.GetString(14)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name),

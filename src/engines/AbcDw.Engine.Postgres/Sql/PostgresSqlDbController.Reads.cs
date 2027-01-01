@@ -15,6 +15,8 @@ public sealed partial class PostgresSqlDbController
 
     protected override string NoOrderSql => "()";
 
+    protected override string PageCutSql(string offset, string limit) => $"LIMIT @{limit} + 1 OFFSET @{offset}";
+
     // PostgreSQL folds a row that is read from nothing into each place that names it, so every check would be worked
     // out twice: once where it is returned, and once where the rows are joined to it. An offset of no rows keeps the
     // row one of its own, which is worked out once. Measured where a check reads a million rows: 1.7 seconds became 1.1.

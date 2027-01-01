@@ -14,9 +14,10 @@ namespace AbcDw.Server;
 /// say what a report is made of and how its queries and its elements are written.
 /// </para>
 /// <para>
-/// A tool that reads is run when the agent uses it, and so are the two that carry a
-/// definition to check it or to read a page of it, which save nothing. Saving and removing
-/// are proposed, and made when the person confirms.
+/// A tool that reads is run when the agent uses it, and so are the three that carry a
+/// definition to check it, to read a page of it, or to list what can be chosen of a
+/// selection of it, which save nothing. Saving and removing are proposed, and made when the
+/// person confirms.
 /// </para>
 /// </remarks>
 internal static class ReportAgentTools
@@ -84,21 +85,34 @@ internal static class ReportAgentTools
         """;
 
     private const string ParameterNote =
-        "A report can declare one parameter that whoever reads it sets: a period. It then says \"schemaVersion\": 2 and 'parameters', a list of " +
-        "{\"id\", \"kind\": \"dateRange\", \"label\": \"what the period is called\", \"bindings\": [{\"query\": \"query ID\", \"field\": \"field ID\"}, …]}. " +
-        "The period narrows each query it is bound to, to the members whose field is a day in the period, both its days taken, and every " +
-        "measure, of the row, of the row above, and of everything, is then worked out over those members. The field is a field of the " +
-        "population the root of that query asks, itself and not one reached through another, that holds a date, and every node of that query " +
-        "hangs under its row by parentMembers. A query the period is not bound to is not narrowed. The report never holds the days: they " +
-        "are given with each page, as 'values' of report_page. A report nobody narrows says \"schemaVersion\": 1 and no 'parameters'.";
+        "A report can declare parameters that whoever reads it sets: a period, and some entities of a population chosen by their keys. " +
+        "It then says \"schemaVersion\": 3 and 'parameters', a list of " +
+        "{\"id\", \"kind\": \"dateRange\", \"label\": \"what it is called\", \"bindings\": [binding, …]} for a period and " +
+        "{\"id\", \"kind\": \"selection\", \"label\", \"population\": \"plural ID\", \"bindings\": [binding, …]} for a selection, whose " +
+        "population has entities told apart by one field that holds a text or an integer. A binding is " +
+        "{\"query\": \"query ID\", \"path\": \"field.field.field\", \"requireMatch\": true or false}. The path names the fields that " +
+        "lead from the entity the root of that query asks to what the parameter narrows by, with a dot between them: every field but " +
+        "the last leads to many entities, and the last holds one date for a period, or leads to one entity of the population for a " +
+        "selection. A path of one field, such as placed-on, narrows the rows of the query themselves, and says no 'requireMatch'. A " +
+        "longer path, such as orders.lines.product for a query that asks customers, narrows what a row leads to along it: the orders to " +
+        "those with such a line, the lines to those of the product, and with them every count and sum the row shows that is worked out " +
+        "from them, while what is reached another way stays as it was. So the path says what is narrowed: orders.lines.product narrows " +
+        "everything a customer has of its orders, and open-orders.lines.product only what it has of its open orders. With " +
+        "'requireMatch' true, which is also what leaving it out means, a row that leads to nothing that is left is left out. With " +
+        "false it stays, with counts of 0 and sums of nothing. One parameter can be bound to several queries, and to one query by " +
+        "several paths. A query a parameter is not bound to is not narrowed. The report never holds what is set: that is given with " +
+        "each page, as 'values' of report_page, and what can be chosen of a selection is listed by report_options. A report nobody " +
+        "narrows says \"schemaVersion\": 1 and no 'parameters'. Version 2, in which a report declares one period bound by 'field' to " +
+        "a field of the rows of a query whose every node is about those rows, is still read as it was kept: write version 3.";
 
     /// <summary>
-    /// What turns the <see cref="Example"/> into a report of version 2 that declares a period, over a model whose call has a field
-    /// placed-on that holds a date. It is checked with the example by a test.
+    /// What turns the <see cref="Example"/> into a report of version 3 that declares a period and a selection, over a model whose
+    /// call has a field placed-on that holds a date and a field person that leads to one entity of the population people. It is
+    /// checked with the example by a test.
     /// </summary>
     public const string ParameterExample =
         """
-        "schemaVersion":2,"parameters":[{"id":"period","kind":"dateRange","label":"Call date","bindings":[{"query":"total","field":"placed-on"},{"query":"by-country","field":"placed-on"}]}]
+        "schemaVersion":3,"parameters":[{"id":"period","kind":"dateRange","label":"Call date","bindings":[{"query":"total","path":"placed-on"},{"query":"by-country","path":"placed-on"}]},{"id":"person","kind":"selection","label":"Person","population":"people","bindings":[{"query":"total","path":"person"},{"query":"by-country","path":"person"}]}]
         """;
 
     /// <summary>What the tools that take or give a definition say of how one is written: it is said once, with the tool that checks one.</summary>
@@ -114,32 +128,37 @@ internal static class ReportAgentTools
     private static JsonObject Definition => Thing(
         "The report, all of it: what is left out is taken away.",
         [
-            ("schemaVersion", Whole("The version of the format: 1, or 2 for a report that says 'parameters'.", 1, 2)),
+            ("schemaVersion", Whole("The version of the format: 1 for a report with no parameters, 3 for one that says 'parameters'. 2 is read as it was kept.", 1, 3)),
             ("id", Text($"A stable ID: {IdNote}. It cannot be changed later.")),
             ("title", Text("What the report is called where it is shown.")),
             ("parameters", ListOf(
                 Thing(
                     null,
                     [
-                        ("id", Text("The ID a value is given by, written as every ID is, at most 90 characters.")),
-                        ("kind", Text("dateRange.")),
-                        ("label", Text("What the period is called where it is set.")),
+                        ("id", Text("The ID a value is given by, written as every ID is, at most 90 characters, and no other parameter's.")),
+                        ("kind", OneOf("What whoever reads the report sets: a period, or some entities of a population.", ["dateRange", "selection"])),
+                        ("label", Text("What the parameter is called where it is set.")),
+                        ("population", Text("For a selection: the plural ID of the population whose entities are chosen. Left out for a period.")),
                         ("bindings", ListOf(
                             Thing(
                                 null,
                                 [
                                     ("query", Text("The ID of a query of the report.")),
-                                    ("field", Text("The ID of an entity field of the population the root of that query asks, which holds a date.")),
+                                    ("path", Text(
+                                        "The fields that lead from the entity the root of that query asks to what the parameter narrows by, with a dot " +
+                                        "between them, such as orders.lines.product, or one field of that entity itself, such as placed-on.")),
+                                    ("requireMatch", Flag(
+                                        "For a path of more than one field: whether a row that leads to nothing that is left is left out. True when left out. Not said for a path of one field.")),
+                                    ("field", Text("In version 2 only, in place of 'path': the ID of an entity field of the population the root of that query asks, which holds a date.")),
                                 ],
-                                "query",
-                                "field"),
-                            "The queries the period narrows, each once, with the field it narrows it by.")),
+                                "query"),
+                            "The queries the parameter narrows, each with the path it narrows it by. A query can be named more than once, by another path each time.")),
                     ],
                     "id",
                     "kind",
                     "label",
                     "bindings"),
-                "What whoever reads the report may set: one period at most. Said with schemaVersion 2 only, and left out with 1.")),
+                "What whoever reads the report may set. Said with schemaVersion 3, and left out with 1.")),
             ("queries", ListOf(
                 Thing(
                     null,
@@ -197,7 +216,8 @@ internal static class ReportAgentTools
                 "gives, check the report here, and put right what the errors say until it holds. An example, for a semantic layer " +
                 "with a population calls that has an entity field status, of whose entities all together the attribute total-calls and the " +
                 "segment country are said: " + Example.Trim() + " The same report with a period over the day a call was placed on, a field " +
-                "placed-on of the call, says in place of its schemaVersion: " + ParameterExample.Trim(),
+                "placed-on of the call, and a choice of the people the calls went to, a field person of the call that leads to one entity of " +
+                "the population people, says in place of its schemaVersion: " + ParameterExample.Trim(),
         },
 
         Asks(
@@ -225,8 +245,11 @@ internal static class ReportAgentTools
                     Offset,
                     ("version", Text("The 'version' of the page the rows above were taken from. It is refused when something changed since.")),
                     ("values", Free(
-                        "What is set of the parameters the report declares, by the ID of each that is set: {\"period\": {\"from\": " +
-                        "\"2026-03-02\", \"through\": \"2026-03-06\"}}, two days written as year, month, and day, both taken. Left out for nothing set.")),
+                        "What is set of the parameters the report declares, by the ID of each that is set: a period as {\"from\": " +
+                        "\"2026-03-02\", \"through\": \"2026-03-06\"}, two days written as year, month, and day, both taken, and a selection as " +
+                        "the list of the keys that are chosen, [\"W\", \"G\"], each a text where the population is told apart by a text and a " +
+                        "whole number where it is told apart by a number, as report_options gives them. Left out for nothing set: a list with no " +
+                        "key is refused.")),
                 ],
                 "query",
                 "node")) with
@@ -240,9 +263,38 @@ internal static class ReportAgentTools
                 "the definitions changed since the rows above were read; that the kept report was saved again since the revision said, " +
                 "with the one it is at: read it again with report_get then, and ask for its pages from the top; that a parameter of the " +
                 "report narrows the query by a field the population no longer has, with what to change in the report. Values that are wrong " +
-                "are refused with each thing that is wrong, at a path under $.values. With 'values', every page of the same reading " +
+                "are refused with each thing that is wrong, at a path under $.values: a parameter the report does not declare, a period " +
+                "for a selection or keys for a period, a key of another type than the population is told apart by, more than 100 keys. A " +
+                "key that no entity has is not wrong: it narrows to nothing. With 'values', every page of the same reading " +
                 "says the same ones: the rows under a row are refused when the row was read under others. Beyond the values, nothing in a request narrows what a person " +
                 "may see: that is not yours to say. " + Written,
+        },
+
+        Asks(
+            "report_options",
+            "/reports/options",
+            "Lists what can be chosen of a selection a report declares: the keys of the entities of its population, each with what stands for it, a page at a time, as the person asking may see them.",
+            Takes(
+                [
+                    ("report", Text("The ID of a kept report. Give this with 'revision', or 'definition', not both.")),
+                    ("revision", Whole("The revision of the kept report, as report_get or report_list gave it. Said with 'report', and left out with 'definition'.", 1)),
+                    ("definition", Definition),
+                    ("parameter", Text("The ID of a selection the report declares.")),
+                    ("search", Text(
+                        "What to find an entity by: those whose label holds it, or whose key does where the key is a text, whatever its " +
+                        "capitals, and the one whose key is that number where the key is a number. Left out for all of them.")),
+                    Limit,
+                    Offset,
+                ],
+                "parameter")) with
+        {
+            MaxLimit = MaxRows,
+            Details =
+                "The answer has 'options', each with its 'key' and, where the population names a field that stands for its entities, a " +
+                "'label', in the order of the labels, and 'hasMore'. A key is what 'values' of report_page takes for the selection, as it " +
+                "is written here: a text, or a whole number. Nothing in the request says which entities there are: that is the report's " +
+                "selection and what the person may see. A selection whose population the semantic layer no longer has, or whose entities " +
+                "are not told apart by one text or one integer, is refused with what to change in the report. " + Written,
         },
 
         new AgentToolBinding(

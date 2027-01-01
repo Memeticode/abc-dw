@@ -19,8 +19,8 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
     /// <summary>The tools that read what is kept, which every role has.</summary>
     private static readonly string[] ReportReadingTools = ["report_list", "report_get", "report_history"];
 
-    /// <summary>The tools that carry a definition to check it or to read a page of it, which save nothing and every role has.</summary>
-    private static readonly string[] ReportAskingTools = ["report_describe", "report_page"];
+    /// <summary>The tools that carry a definition to check it, to read a page of it, or to list what can be chosen of a selection of it, which save nothing and every role has.</summary>
+    private static readonly string[] ReportAskingTools = ["report_describe", "report_page", "report_options"];
 
     /// <summary>An API that offers the agent over a database of its own, with the calls defined, mapped, and filled.</summary>
     private async Task<TestApi> StartWithCallsAsync(IAgentProvider script)
@@ -82,8 +82,10 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
             await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = example, query = "by-country", node = "countries" }), HttpStatusCode.OK);
         Assert.Equal(["0.2", "0.6"], Of(exampleRows, "hot-rate"));
 
-        // So is what the listing says turns it into a report with a period: it holds, and its pages are narrowed by what is set.
-        Assert.Contains("A report can declare one parameter that whoever reads it sets: a period.", describe, StringComparison.Ordinal);
+        // So is what the listing says turns it into a report with a period and a selection: it holds, and its pages are narrowed by what is set.
+        Assert.Contains(
+            "A report can declare parameters that whoever reads it sets: a period, and some entities of a population chosen by their keys.",
+            describe, StringComparison.Ordinal);
         var dated = example.DeepClone().AsObject();
         foreach (var (name, value) in JsonNode.Parse($"{{{describe[(describe.IndexOf(inPlaceOf, StringComparison.Ordinal) + inPlaceOf.Length)..]}}}")!.AsObject())
         {
@@ -99,6 +101,21 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
         var datedTotal = await ReadAsync(
             await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = dated, query = "total", node = "all", values = march }), HttpStatusCode.OK);
         Assert.Equal(["5"], Of(datedTotal, "calls"));
+
+        // The example is of version 3, and its selection is of the people a call goes to: what can be chosen is listed, and
+        // chosen, it narrows the calls to those that went to them, alone and with the period.
+        Assert.Equal(3, dated["schemaVersion"]!.GetValue<int>());
+        var people = await ReadAsync(await own.Client.PostAsJsonAsync($"{Reports}/options", new { definition = dated, parameter = "person" }), HttpStatusCode.OK);
+        var keys = people["options"]!.AsArray().Select(option => option!["key"]!.GetValue<long>()).ToArray();
+        Assert.True(keys.Length > 1);
+        var chosen = await ReadAsync(
+            await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = dated, query = "total", node = "all", values = new { person = new[] { keys[0] } } }),
+            HttpStatusCode.OK);
+        var ofOne = int.Parse(Of(chosen, "calls")[0]!, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(ofOne, 1, 9);
+        var ofAll = await ReadAsync(
+            await own.Client.PostAsJsonAsync($"{Reports}/pages", new { definition = dated, query = "total", node = "all", values = new { person = keys } }), HttpStatusCode.OK);
+        Assert.Equal(["10"], Of(ofAll, "calls"));
 
         // Checking and reading a page save nothing, so they are run and not proposed.
         var asked = Results(script.Requests[2]);

@@ -330,6 +330,15 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         public required PlannedColumn Back { get; init; }
 
+        /// <summary>
+        /// The path filters of the context that narrow the members, each with how far along its
+        /// path it is at them. None where the members are every entity that leads back. The
+        /// same field by the same way is read once for each set of them.
+        /// </summary>
+        public required QueryPaths Paths { get; init; }
+
+        /// <summary>What those path filters leave of the members: the conditions every member meets before anything is made of them.</summary>
+        public required IReadOnlyList<PlannedPredicate> Conditions { get; init; }
 
         public List<PlannedRelatedMeasure> Measures { get; } = [];
 
@@ -354,6 +363,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             Owner = Owner,
             Back = Back,
             Measures = [.. Measures],
+            NarrowedAlong = Paths.All.Select(each => new PlannedPathFilter(each.Path.Filter.Id, each.Path.Filter.Through)).ToArray(),
+            Conditions = Conditions,
         };
     }
 
@@ -368,8 +379,16 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
     /// the row of the scope itself and from any entity that row leads to alike: the members
     /// are then those of that entity, set against its key where it is joined.
     /// </remarks>
+    /// <remarks>
+    /// A scope knows which path filters of the context narrow what an entity of it leads to.
+    /// Each field that leads to many is found with those that go through it, a step further,
+    /// so the members a row leads to are a scope that knows what narrows what they lead to in
+    /// turn: a selection is carried down as the expressions are followed, and what a field
+    /// takes of its members, and what it makes of them, is found among those that are left.
+    /// </remarks>
+    /// <param name="paths">The path filters of the context that apply to what an entity of the scope leads to.</param>
     /// <param name="alias">The name the relation of the scope is read under. What is joined to it, and what is worked out beside it, is named after it, so that no two scopes of a node share a name.</param>
-    private sealed class Scope(QueryBinder binder, BoundEntity root, string node, string alias = Scope.RootAlias)
+    private sealed class Scope(QueryBinder binder, BoundEntity root, string node, QueryPaths paths, string alias = Scope.RootAlias)
     {
         public const string RootAlias = "t0";
 
@@ -377,7 +396,64 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         private readonly List<Join> _joins = [];
         private readonly List<RelatedInput> _related = [];
 
+        /// <summary>The path filters that apply now: those the scope was given, or none while something is found that they do not narrow.</summary>
+        private QueryPaths _paths = paths;
+
         public BoundEntity Root => root;
+
+        /// <summary>The path filters of the context that apply to what an entity of the scope leads to.</summary>
+        public QueryPaths Paths { get; } = paths;
+
+        /// <summary>
+        /// Finds something as no path filter of the context narrows it: what the application
+        /// requires is about the data as it is, whatever the person asking has chosen. What
+        /// it reads of the members an entity leads to is read from all of them, beside what
+        /// the rest of the node reads of those that are left.
+        /// </summary>
+        public TFound Unnarrowed<TFound>(Func<TFound> find)
+        {
+            var narrowing = _paths;
+            _paths = QueryPaths.None;
+            try
+            {
+                return find();
+            }
+            finally
+            {
+                _paths = narrowing;
+            }
+        }
+
+        /// <summary>
+        /// That an entity of the scope leads to at least one of the members a field leads to,
+        /// as the expression of the field and the path filters of the context leave them: how
+        /// many there are, set above none.
+        /// </summary>
+        public PlannedExpression? Match(EntityPopulationField field, string where)
+        {
+            var what = $"field '{field.Id}' of entity '{root.Entity.SingularId}'";
+            if (Led([], root, field, where) is not { } led
+                || Made(led.Input, new(null, "count", null, null, IsPart: false, what, led.Taken), $"{field.Id}.count()", where) is not { } left)
+            {
+                return null;
+            }
+
+            var none = $"c{binder._constants.Count}";
+            binder._constants.Add(new(none, ValueKind.Integer, "0"));
+            return new PlannedFunction
+            {
+                Kind = ValueKind.Boolean,
+                Function = "greater-than",
+                Arguments = [left, new PlannedConstant { Kind = ValueKind.Integer, Parameter = none }],
+            };
+        }
+
+        /// <summary>
+        /// Finds the members a field of the scope's entity leads to in the data, with what
+        /// narrows them, whether or not anything is made of them. False, with what is in the
+        /// way told, when they cannot be found.
+        /// </summary>
+        public bool Reaches(EntityPopulationField field, string where) => Led([], root, field, where) is not null;
 
         public List<PlannedKeyCheck> KeyChecks { get; } = [];
 
@@ -603,11 +679,13 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         /// <param name="to">The relation fields that lead from the entity of the scope to the entity that has the field. None where that is the entity of the scope itself.</param>
         /// <param name="owner">The entity that has the field.</param>
         /// <param name="many">The field.</param>
-        private RelatedInput? RelatedFor(IReadOnlyList<string> to, BoundEntity owner, EntityPopulationField many, string where)
+        /// <param name="narrowed">The path filters of the context that narrow the members, each as far along its path as the members are.</param>
+        private RelatedInput? RelatedFor(IReadOnlyList<string> to, BoundEntity owner, EntityPopulationField many, QueryPaths narrowed, string where)
         {
-            // The same field by the same way is the same members. By another way it is those of another entity.
+            // The same field by the same way, narrowed alike, is the same members. By another way it is those of another
+            // entity, and narrowed otherwise it is others of the same entity, which are read beside these.
             string[] byWay = [.. to, many.Id];
-            if (_related.FirstOrDefault(each => each.Way.SequenceEqual(byWay)) is { } known)
+            if (_related.FirstOrDefault(each => each.Way.SequenceEqual(byWay) && each.Paths.Key == narrowed.Key) is { } known)
             {
                 return known;
             }
@@ -635,7 +713,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
             // What is worked out beside the rows of a node is r1, r2, and so on. Beside the rows of another scope it is named after that scope.
             var input = alias == RootAlias ? $"r{_related.Count + 1}" : $"{alias}r{_related.Count + 1}";
-            var inner = new Scope(binder, members, node, input);
+            var inner = new Scope(binder, members, node, narrowed, input);
             var isWhole = true;
 
             // What tells one member from another, which is what keeps each from being counted twice.
@@ -667,7 +745,36 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             var back = inner.Column([leadsBack], where);
             var holder = back is not null && owner.Entity.KeyFields is [var only] ? Column([.. to, only], where) : null;
 
-            // The members are every entity that leads back. Which of them a total is made of is for whoever asks to say.
+            // What the path filters of the context leave of the members: those that meet the condition of every filter
+            // whose path ends at them, and that still lead to a member of every collection a path goes on through.
+            // Each is found in the members' own source, which knows what narrows the collections further on.
+            var conditions = new List<PlannedPredicate>();
+            foreach (var here in narrowed.Here)
+            {
+                var filter = here.Path.Filter;
+                if (inner.Bind(filter.Condition, here.ConditionAt, $"the condition of path filter '{filter.Id}' of the context") is { } met)
+                {
+                    conditions.Add(new(PredicateOrigin.PathFilter, filter.Id, met));
+                }
+                else
+                {
+                    isWhole = false;
+                }
+            }
+
+            foreach (var (further, _, first) in narrowed.Next())
+            {
+                if (inner.Match(further, first.StepAt) is { } left)
+                {
+                    conditions.Add(new(PredicateOrigin.PathMatch, further.Id, left));
+                }
+                else
+                {
+                    isWhole = false;
+                }
+            }
+
+            // The members are every entity that leads back and is left. Which of them a total is made of is for whoever asks to say.
             if (!isWhole || back is null || holder is null)
             {
                 return null;
@@ -682,6 +789,8 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 Key = key,
                 Owner = holder,
                 Back = back,
+                Paths = narrowed,
+                Conditions = conditions,
             };
             _related.Add(found);
             return found;
@@ -702,8 +811,16 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         /// <param name="to">The relation fields that lead from the entity of the scope to the entity that has the field. None where that is the entity of the scope itself.</param>
         /// <param name="owner">The entity that has the field.</param>
         /// <param name="many">The field.</param>
+        /// <remarks>
+        /// The members are narrowed by the path filters of the context that go through the
+        /// field as it is named here, which are those that name it and those that name a
+        /// field it is worked out from. So the field that leads back is read once for each
+        /// set of filters that reaches it by any field worked out from it. A field of an
+        /// entity the row leads to is on no path: a path is followed from the row itself.
+        /// </remarks>
         private Many? Led(IReadOnlyList<string> to, BoundEntity owner, EntityPopulationField many, string where) =>
-            binder.BaseOf(owner.Entity, many, where, node) is { } based && RelatedFor(to, owner, based.Field, where) is { } input
+            binder.BaseOf(owner.Entity, many, where, node) is { } based
+            && RelatedFor(to, owner, based.Field, to.Count == 0 ? _paths.Through(owner.Entity, many) : QueryPaths.None, where) is { } input
                 ? new(input, based.Taken)
                 : null;
 
@@ -832,7 +949,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                         return null;
                     }
 
-                    met.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), bound));
+                    met.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), bound) { DeclaredBy = taking.By });
                 }
 
                 if ((one.Kind ?? binder.KindOf(one, population, argument, where, node)) is not { } kind)
@@ -1103,7 +1220,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
         PlannedNode? planned = null;
         if (EntityOf(described.Entity, $"{path}.source", id) is { } bound)
         {
-            planned = BindNode(described, query, path, new Scope(this, bound, id));
+            planned = BindNode(described, query, path, new Scope(this, bound, id, described.PathsFound));
         }
 
         // The nodes below are bound whatever became of this one, so that all that is in the way is told at once.
@@ -1269,6 +1386,17 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             }
         }
 
+        // Every collection a path filter of the context starts with is found in the data, whether or not anything of
+        // the query reads it: a filter that cannot be found is in the way of the query, and what it reads is among
+        // what the plan was made from.
+        if (described.RowPath.Count == 1)
+        {
+            foreach (var (field, _, first) in scope.Paths.Next())
+            {
+                isWhole &= scope.Reaches(field, first.StepAt);
+            }
+        }
+
         // What the query asks the rows to be ordered by, and then every part of the identity it did not name.
         var sorts = described.Sorts.Select(sort => new PlannedSort(sort.Output, null, sort.Direction, IsTieBreaker: false)).ToList();
         foreach (var part in identity)
@@ -1403,7 +1531,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     return null;
                 }
 
-                taken.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), met));
+                taken.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), met) { DeclaredBy = taking.By });
             }
 
             return (one.Kind ?? KindOf(one, population, argument, where, node)) is not { } kind
@@ -1449,7 +1577,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                 return null;
             }
 
-            taken.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), met));
+            taken.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), met) { DeclaredBy = taking.By });
         }
 
         return members is null
@@ -1859,7 +1987,7 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
             {
                 if (Met(scope, taking, where, node, $"field '{through!.Id}' of entity '{leading.SingularId}'") is { } met)
                 {
-                    predicates.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), met));
+                    predicates.Add(new(PredicateOrigin.Taken, ExpressionText.Write(taking.Condition), met) { DeclaredBy = taking.By });
                 }
                 else
                 {
@@ -1870,7 +1998,12 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
 
         void Add(PredicateOrigin origin, string reference, Expression condition, string at, string what)
         {
-            if (scope.Bind(condition, at, what) is { } bound)
+            // What the application requires is about the data as it is: no path filter narrows what it reads, whatever
+            // the person asking has chosen. Everything else is asked of what the path filters leave.
+            var bound = origin is PredicateOrigin.Restriction
+                ? scope.Unnarrowed(() => scope.Bind(condition, at, what))
+                : scope.Bind(condition, at, what);
+            if (bound is not null)
             {
                 predicates.Add(new(origin, reference, bound));
             }
@@ -1902,6 +2035,47 @@ internal sealed class QueryBinder(SemanticLayer layer, BindingCatalog catalog, Q
                     BindingDiagnosticCode.UnboundCondition, where, node, $"'{narrowing}' of the context",
                     $"The members are narrowed by '{narrowing}' of the context, and the context has no restriction or filter of " +
                     "that ID. Nothing is read with a condition left out.");
+                isWhole = false;
+            }
+        }
+
+        // What the path filters of the context ask of the members themselves: the condition of each whose path ends
+        // at them, and that a member leads to one of each collection the description says it needs one left of.
+        foreach (var met in members.PathFilters)
+        {
+            var filter = context?.PathFilters.Select((each, at) => (each, at)).FirstOrDefault(found => found.each?.Id == met);
+            if (filter?.each is { } chosen)
+            {
+                Add(
+                    PredicateOrigin.PathFilter, met, chosen.Condition, $"$context.pathFilters[{filter.Value.at}].condition",
+                    $"the condition of path filter '{met}' of the context");
+            }
+            else
+            {
+                Tell(
+                    BindingDiagnosticCode.UnboundCondition, where, node, $"path filter '{met}' of the context",
+                    $"The members are narrowed by path filter '{met}' of the context, and the context has no path filter of that ID. " +
+                    "Nothing is read with a condition left out.");
+                isWhole = false;
+            }
+        }
+
+        foreach (var match in members.Matches)
+        {
+            if (scope.Root.Entity.EntityPopulationFields.FirstOrDefault(each => each.Id == match.Through) is not { } leads)
+            {
+                Tell(
+                    BindingDiagnosticCode.UnboundCondition, where, node, $"field '{match.Through}' of entity '{scope.Root.Entity.SingularId}'",
+                    $"The members are those that lead to an entity through field '{match.Through}', and entity '{scope.Root.Entity.SingularId}' " +
+                    "has no such field that leads to many. Nothing is read with a condition left out.");
+                isWhole = false;
+            }
+            else if (scope.Match(leads, scope.Paths.Next().Where(next => next.Field.Id == leads.Id).Select(next => next.First.StepAt).FirstOrDefault() ?? where) is { } left)
+            {
+                predicates.Add(new(PredicateOrigin.PathMatch, match.Through, left));
+            }
+            else
+            {
                 isWhole = false;
             }
         }

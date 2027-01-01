@@ -11,6 +11,7 @@ import { AgentCard } from './AgentCard'
 import { ShapesCard } from './ShapesCard'
 import { DatabaseCard } from './DatabaseCard'
 import { EnvironmentCard } from './EnvironmentCard'
+import { EnvironmentVariablesCard } from './EnvironmentVariablesCard'
 import { SecretsCard } from './SecretsCard'
 import { SignInMethodsCard } from './SignInMethodsCard'
 import { ApiUsersCard } from './ApiUsersCard'
@@ -59,9 +60,10 @@ export function EnvironmentSection() {
     <Section
       id="environment"
       title="Environment"
-      intro="What this deployment calls itself, so that someone with more than one open can tell at a glance which one they are in. It is shown on the button at the top of the navigation. All of it is optional, and it is kept in the database: one that is restored from another deployment's backup says what that one said until it is changed here."
+      intro="What this deployment calls itself, so that someone with more than one open can tell at a glance which one they are in, and the values that are its own. What it calls itself is shown on the button at the top of the navigation. All of it is optional, and it is kept in the database: one that is restored from another deployment's backup says what that one said until it is changed here."
     >
       <EnvironmentCard />
+      <EnvironmentVariablesCard />
     </Section>
   )
 }

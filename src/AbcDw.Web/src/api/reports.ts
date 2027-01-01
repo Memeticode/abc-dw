@@ -51,19 +51,47 @@ export interface TableElement {
 export type ReportElement = FlowElement | MetricElement | TableElement
 
 /**
- * A period whoever reads the report may set: it narrows each query it is bound to, to the
- * members whose field is a day in the period. The report says that there is one and what it
- * narrows, and never the days, which are sent with each page that is read.
+ * One query a parameter narrows, and the way from its rows to what the parameter is about: in
+ * version 3 of the format a `path` of fields with a dot between them, such as
+ * `orders.lines.product`, and in version 2 a `field` of the rows themselves.
+ */
+export interface ParameterBinding {
+  query: string
+  path?: string
+  field?: string
+  /** For a path of more than one field: whether a row that leads to nothing that is left is left out. */
+  requireMatch?: boolean
+}
+
+/**
+ * A period whoever reads the report may set: it narrows each query it is bound to by a date,
+ * to the rows whose date is a day in the period, or to what a row leads to of which it is.
+ * The report says that there is one and what it narrows, and never the days, which are sent
+ * with each page that is read.
  */
 export interface DateRangeParameter {
   id: string
   kind: 'dateRange'
   label: string
-  bindings: { query: string; field: string }[]
+  bindings: ParameterBinding[]
 }
 
-/** What a reader may set of a report. There is one kind for now. */
-export type ReportParameter = DateRangeParameter
+/**
+ * Some entities of one population whoever reads the report may choose, by their keys: some
+ * products. It narrows each query it is bound to by a field that leads to one such entity.
+ * The report says that there is one and what it narrows, and never what is chosen.
+ */
+export interface SelectionParameter {
+  id: string
+  kind: 'selection'
+  label: string
+  /** The plural ID of the population whose entities are chosen. */
+  population: string
+  bindings: ParameterBinding[]
+}
+
+/** What a reader may set of a report. */
+export type ReportParameter = DateRangeParameter | SelectionParameter
 
 /** A period that is set: a first and a last day, both taken, each written as `2026-03-02`. */
 export interface DateRange {
@@ -71,16 +99,19 @@ export interface DateRange {
   through: string
 }
 
-/** What is set of the parameters of a report, by the ID of each that is set. */
-export type ReportValues = Record<string, DateRange>
+/** The key of an entity that is chosen, as the options of its selection give it: a text, or a whole number. */
+export type SelectionKey = string | number
+
+/** What is set of the parameters of a report, by the ID of each that is set: a period, or the keys that are chosen. */
+export type ReportValues = Record<string, DateRange | SelectionKey[]>
 
 /** A report as it is kept and sent. */
 export interface ReportDefinition {
-  /** 1, or 2 for a report that says its parameters. */
+  /** 1, 2 for a report that says one period bound to a field of its rows, or 3 for one whose parameters are bound by a path. */
   schemaVersion: number
   id: string
   title: string
-  /** What a reader may set. Said by a report of version 2 only. */
+  /** What a reader may set. Said by a report of version 2 or 3. */
   parameters?: ReportParameter[]
   /** The questions it asks, each a query of the semantic layer under an ID of its own. */
   queries: { id: string; query: unknown }[]
@@ -177,6 +208,34 @@ export interface PageRequest {
   values?: ReportValues
 }
 
+/** One entity that can be chosen of a selection. */
+export interface ReportOption {
+  /** What the values of a page take for it. */
+  key: SelectionKey
+  /** What stands for the entity where it is shown. Left out where its population names nothing for that: it is then shown by its key. */
+  label?: ReportValue
+}
+
+/** One page of what can be chosen of a selection, in the order of the labels. */
+export interface ReportOptionsPage {
+  parameter: string
+  population: string
+  options: ReportOption[]
+  offset: number
+  limit: number
+  hasMore: boolean
+}
+
+/** Which of the entities that can be chosen are asked for. */
+export interface OptionsRequest {
+  /** The ID of a selection the report declares. */
+  parameter: string
+  /** What was typed to find an entity by its label or its key. Left out for all of them. */
+  search?: string
+  offset: number
+  limit: number
+}
+
 export const reportKeys = {
   all: ['reports'] as const,
   list: ['reports', 'list'] as const,
@@ -194,9 +253,11 @@ export const reportKeys = {
       JSON.stringify(request.ancestors),
       request.offset,
       request.limit,
-      // Rows read with one period set are never shown for another: each is read and kept under what was set.
+      // Rows read with one period set, or some products chosen, are never shown for another: each is read and kept under what was set.
       JSON.stringify(request.values ?? null),
     ] as const,
+  /** What can be chosen of one selection of one source, as it was found by what was typed. */
+  options: (source: string, parameter: string, search: string) => ['reports', 'options', source, parameter, search] as const,
 }
 
 const reportPath = (id: string) => `/reports/${encodeURIComponent(id)}`
@@ -234,6 +295,10 @@ export const removeReport = (id: string, basedOn: number, comment: string) =>
 /** Reads one page of the rows of a node. */
 export const getReportPage = (source: ReportSource, request: PageRequest) =>
   api.post<ReportPage>('/reports/pages', { ...source, ...request })
+
+/** Reads one page of what can be chosen of a selection the report declares, as whoever asks may read it. */
+export const getReportOptions = (source: ReportSource, request: OptionsRequest) =>
+  api.post<ReportOptionsPage>('/reports/options', { ...source, ...request })
 
 /** What is wrong with a report that was refused, when the refusal lists it. */
 export function errorsOf(error: unknown): ReportError[] {

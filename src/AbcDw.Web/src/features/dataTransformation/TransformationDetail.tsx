@@ -108,6 +108,11 @@ function Loaded({ transformation }: { transformation: Transformation }) {
               latestExecution && <StatusBadge status={latestExecution.status} />
             )}
             <ValidationStatusBadge summary={validations} />
+            {transformation.earlierValues.length > 0 && (
+              <span className="badge warn" title="Its table holds rows loaded with an earlier value of an environment variable">
+                Earlier values
+              </span>
+            )}
           </div>
           <p className="muted">
             published in <span className="mono">{relationText(transformation.table)}</span> · revision{' '}
@@ -160,6 +165,24 @@ function Loaded({ transformation }: { transformation: Transformation }) {
         </p>
         <RefreshControls transformationId={id} />
       </div>
+
+      {transformation.earlierValues.length > 0 && (
+        <div className="note warning tab-note" role="status">
+          <p>
+            <strong>Its table holds rows that were loaded with an earlier value of an environment variable.</strong>{' '}
+            {transformation.earlierValues.map((earlier, index) => (
+              <span key={earlier.variable}>
+                {index > 0 && ' '}
+                <span className="mono">{earlier.variable}</span> was{' '}
+                {earlier.value === '' ? 'empty text' : <span className="mono">{earlier.value}</span>} when the table was
+                loaded, and was given another value {when(earlier.changedAt)}.
+              </span>
+            ))}{' '}
+            Its SQL reads with the value there is now, so what a refresh loads from here on is loaded with that. A
+            reload brings every row to it{transformation.incremental.length > 0 && ', which an incremental refresh does not'}.
+          </p>
+        </div>
+      )}
 
       <nav className="tabs" aria-label="Views of the transformation">
         {tabs.map((candidate) => (

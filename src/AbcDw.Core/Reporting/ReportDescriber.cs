@@ -57,18 +57,20 @@ internal sealed class ReportDescriber(SemanticModel model)
         }
 
         static HashSet<string> BoundBy(ReportParameter? parameter) =>
-            parameter is DateRangeParameter range
-                ? new((range.Bindings ?? []).Where(binding => binding?.Query is not null).Select(binding => binding.Query), StringComparer.Ordinal)
-                : [];
+            new((parameter?.Bindings ?? []).Where(binding => binding?.Query is not null).Select(binding => binding.Query), StringComparer.Ordinal);
 
         if (report.SchemaVersion < 2)
         {
             Fault(
                 ReportErrorCode.ParametersNotInVersion, "$.parameters", query: null, parameters.SelectMany(BoundBy).ToHashSet(StringComparer.Ordinal),
                 $"The report is written in version {report.SchemaVersion} of the format, which has no parameters, and declares " +
-                $"{(parameters.Count == 1 ? "one" : parameters.Count)}. A report that declares a parameter says schemaVersion 2.");
+                $"{(parameters.Count == 1 ? "one" : parameters.Count)}. A report that declares a parameter says schemaVersion 2 or 3.");
         }
 
+        // Versions before 3 have one parameter, a period, bound to a field of the rows themselves. Version 3 has as many
+        // as it says, of either kind, each bound by a path.
+        var byPath = report.SchemaVersion >= 3;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         for (var at = 0; at < parameters.Count; at++)
         {
             var path = $"$.parameters[{at}]";
@@ -80,11 +82,12 @@ internal sealed class ReportDescriber(SemanticModel model)
 
             var bound = BoundBy(parameter);
             var what = $"Parameter '{parameter.Id}'";
-            if (at == 1)
+            if (at == 1 && !byPath)
             {
                 Fault(
                     ReportErrorCode.TooManyParameters, path, query: null, parameters.SelectMany(BoundBy).ToHashSet(StringComparer.Ordinal),
-                    $"The report declares {parameters.Count} parameters. For now a report declares one at most.");
+                    $"The report declares {parameters.Count} parameters, and is written in version {report.SchemaVersion} of the format, " +
+                    "where a report declares one at most. A report that declares more says schemaVersion 3.");
             }
 
             try
@@ -96,6 +99,12 @@ internal sealed class ReportDescriber(SemanticModel model)
                         ReportErrorCode.InvalidId, $"{path}.id", query: null, bound,
                         $"'{parameter.Id}' cannot be the ID of a parameter of a report. The ID of a parameter is at most " +
                         $"{ReportParameter.MaxIdLength} characters: what it narrows a query by is named after it.");
+                }
+                else if (!ids.Add(parameter.Id))
+                {
+                    Fault(
+                        ReportErrorCode.DuplicateParameterId, $"{path}.id", query: null, bound,
+                        $"More than one parameter of the report has the ID '{parameter.Id}'. What a reader sets is given by the ID of its parameter.");
                 }
             }
             catch (ArgumentException refusal)
@@ -114,14 +123,300 @@ internal sealed class ReportDescriber(SemanticModel model)
                 Fault(ReportErrorCode.InvalidLabel, $"{path}.label", query: null, bound, refusal);
             }
 
-            if (parameter is DateRangeParameter range)
+            Population? chosen = null;
+            if (parameter is SelectionParameter selection)
             {
-                Bindings(range, what, path);
+                if (!byPath)
+                {
+                    Fault(
+                        ReportErrorCode.ParameterKindNotInVersion, $"{path}.kind", query: null, bound,
+                        $"{what} is a selection, which version {report.SchemaVersion} of the format does not have. A report that declares " +
+                        "a selection says schemaVersion 3.");
+                    continue;
+                }
+
+                chosen = Chosen(selection, what, path, bound);
+                if (chosen is null)
+                {
+                    // What cannot be chosen from narrows nothing, and none of its bindings is judged.
+                    continue;
+                }
+            }
+
+            if (byPath)
+            {
+                Paths(parameter, chosen, what, path);
+            }
+            else
+            {
+                Fields(parameter, what, path);
             }
         }
     }
 
-    private void Bindings(DateRangeParameter parameter, string what, string path)
+    /// <summary>
+    /// The population a selection chooses entities of, found in the model, where its entities
+    /// are told apart by one field that holds a text or an integer. Null, with what is wrong
+    /// told, where a selection cannot be of it.
+    /// </summary>
+    private Population? Chosen(SelectionParameter selection, string what, string path, HashSet<string> bound)
+    {
+        if (model.FindByPlural(selection.Population ?? "") is not { } population)
+        {
+            Fault(
+                ReportErrorCode.UnknownSelectionPopulation, $"{path}.population", query: null, bound,
+                $"{what} chooses entities of population '{selection.Population}', and the model has no such population. " +
+                "A population is named by its plural ID" +
+                (model.Populations.Count == 0 ? "." : $": {string.Join(", ", model.Populations.Select(each => each.PluralId))}."));
+            return null;
+        }
+
+        if (SelectionKey(population) is null)
+        {
+            var keys = population.KeyFields;
+            Fault(
+                ReportErrorCode.UnsupportedSelectionKey, $"{path}.population", query: null, bound,
+                $"{what} chooses entities of population '{population.PluralId}', whose entities are told apart by " +
+                (keys.Count == 1
+                    ? $"field '{keys[0]}', which holds {KindInWords(population, keys[0])}"
+                    : $"{keys.Count} fields together: {string.Join(", ", keys)}") +
+                ". A selection is of a population whose entities are told apart by one field that holds a text or an integer.");
+            return null;
+        }
+
+        return population;
+    }
+
+    private static string KindInWords(Population population, string field) =>
+        population.EntityAttributeFields.FirstOrDefault(each => each.Id == field) is { } found
+            ? $"a value of kind {found.Kind}"
+            : "no value an entity itself has";
+
+    /// <summary>
+    /// The one field the entities of a population are told apart by, with the kind of what
+    /// it holds, where that is a text or an integer: what a selection gives keys of. Null
+    /// for a population told apart by several fields, or by a value of another kind.
+    /// </summary>
+    internal static (string Field, ValueKind Kind)? SelectionKey(Population population) =>
+        population.KeyFields is [var key]
+        && population.EntityAttributeFields.FirstOrDefault(each => each.Id == key) is { Kind: ValueKind.Text or ValueKind.Integer, Expression: null } field
+            ? (key, field.Kind)
+            : null;
+
+    /// <summary>The bindings of a parameter of a report of version 3: each by a path, to a query it may name more than once.</summary>
+    /// <param name="chosen">For a selection, the population it chooses entities of. Null for a period.</param>
+    private void Paths(ReportParameter parameter, Population? chosen, string what, string path)
+    {
+        var bindings = parameter.Bindings ?? [];
+        if (bindings.Count == 0)
+        {
+            Fault(
+                ReportErrorCode.NoBindings, $"{path}.bindings", query: null, new HashSet<string>(),
+                $"{what} is bound to no query, and so narrows nothing. A parameter says at least one query it narrows, and the path it narrows it by.");
+        }
+
+        var said = new HashSet<(string Query, string Path)>();
+        var times = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var at = 0; at < bindings.Count; at++)
+        {
+            var where = $"{path}.bindings[{at}]";
+            if (bindings[at] is not { } binding)
+            {
+                Fail(ReportErrorCode.MissingProperty, where, $"A binding of {Lower(what)} is missing.");
+                continue;
+            }
+
+            var id = binding.Query;
+            HashSet<string> one = id is null ? [] : [id];
+            if (id is not null && !said.Add((id, binding.Path ?? "")))
+            {
+                Fault(
+                    ReportErrorCode.DuplicateBinding, $"{where}.path", id, one,
+                    $"{what} is bound to query '{id}' by '{binding.Path}' more than once. A parameter narrows a query by a path once, " +
+                    "and by as many paths as the report says.");
+                continue;
+            }
+
+            if (id is null || !_queries.TryGetValue(id, out var asked))
+            {
+                Fault(
+                    ReportErrorCode.UnknownQuery, $"{where}.query", id, one,
+                    $"{what} is bound to query '{id}', which the report does not have. " +
+                    (_queries.Count == 0 ? "The report has no queries." : $"It has: {string.Join(", ", _queries.Keys)}."));
+                continue;
+            }
+
+            // What a query is narrowed by through this binding is named after the parameter, with the number of the
+            // binding from the second on, and a name is only so long.
+            var ordinal = times[id] = times.GetValueOrDefault(id) + 1;
+            if (ordinal > 1 && parameter.Id is { } named && parameter.ConditionId(ordinal).Length > DefinitionRules.MaxIdLength)
+            {
+                Fault(
+                    ReportErrorCode.InvalidId, $"{path}.id", id, one,
+                    $"{what} is bound to query '{id}' {ordinal} times, and what each binding after the first narrows the query by is named " +
+                    $"after the parameter with a number. Its ID has {named.Length} characters, which leaves no room for that: it is then " +
+                    $"at most {DefinitionRules.MaxIdLength - ReportParameter.ConditionPrefix.Length - 1 - ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture).Length} characters.");
+            }
+
+            // A query that is wrong is told of where it stands, and what is bound to it is not judged.
+            if (asked.Root is not { } root || model.FindBySingular(root.Entity) is not { } entity)
+            {
+                continue;
+            }
+
+            Way(parameter, chosen, binding, entity, $"{what} is bound to query '{id}' by '{binding.Path}'", where, one);
+        }
+    }
+
+    /// <summary>
+    /// Follows the path of one binding from the entity its query asks: every field but the
+    /// last to the many entities it leads to, and the last as what the parameter narrows by.
+    /// </summary>
+    /// <param name="bound">The start of what is told: which parameter is bound to which query by which path.</param>
+    private void Way(ReportParameter parameter, Population? chosen, ParameterBinding binding, Population from, string bound, string where, HashSet<string> one)
+    {
+        var steps = binding.Steps;
+        var followed = QueryPaths.Follow(model, from, steps[..^1]);
+        var last = followed.Fault is null ? steps[^1] : steps[followed.FailedAt!.Value];
+        var owner = followed.End;
+        var of = $"entity '{owner.SingularId}'";
+        var leads = owner.EntityPopulationFields.Select(each => each.Id).ToArray();
+        var goesOn = leads.Length == 0
+            ? $"No field of {of} leads to many entities, so a path ends with a field of it."
+            : $"The fields of {of} that lead to many entities are: {string.Join(", ", leads)}.";
+        var takes = parameter is SelectionParameter
+            ? $"a field that leads to one entity of population '{chosen!.PluralId}'"
+            : "a field that holds one date";
+        if (string.IsNullOrEmpty(last))
+        {
+            Fault(
+                ReportErrorCode.UnknownBindingField, $"{where}.path", binding.Query, one,
+                string.IsNullOrEmpty(binding.Path)
+                    ? $"{bound}, which names no field. A path names the fields that lead from {of} to what the parameter narrows by, with a dot between them."
+                    : $"{bound}, which names no field at step {(followed.Fault is null ? steps.Length : followed.FailedAt!.Value + 1)}. " +
+                      "A path names its fields with one dot between each two.");
+            return;
+        }
+
+        switch (followed.Fault)
+        {
+            case null:
+                break;
+
+            case QueryPathFault.UnknownPopulation:
+                Fault(
+                    ReportErrorCode.UnknownBindingField, $"{where}.path", binding.Query, one,
+                    $"{bound}. Field '{last}' of {of} leads to population " +
+                    $"'{owner.EntityPopulationFields.First(each => each.Id == last).Target}', and the model has no such population.");
+                return;
+
+            case QueryPathFault.Value or QueryPathFault.LeadsToOne:
+                Fault(
+                    ReportErrorCode.BindingStepNotCollection, $"{where}.path", binding.Query, one,
+                    $"{bound}, which goes on after field '{last}' of {of}. That field " +
+                    (followed.Fault is QueryPathFault.Value ? "is a value and leads nowhere" : "leads to one entity") +
+                    $". A path goes on through a field that leads to many entities, and ends with {takes}. {goesOn}");
+                return;
+
+            default:
+                Fault(
+                    ReportErrorCode.UnknownBindingField, $"{where}.path", binding.Query, one,
+                    $"{bound}, and {of} has no field '{last}'. {goesOn}");
+                return;
+        }
+
+        // Whether a match is needed is said of what a row leads to. The rows themselves are narrowed by a path of one field.
+        var leadsThere = followed.Steps.Count > 0;
+        if (!leadsThere && binding.RequireMatch is not null)
+        {
+            Fault(
+                ReportErrorCode.UnsupportedRequireMatch, $"{where}.requireMatch", binding.Query, one,
+                $"{bound}, a path of one field, and says requireMatch. Such a path narrows the rows of the query themselves: a row is " +
+                "there or it is not. Whether a match is needed is said of a path that goes through a field that leads to many entities.");
+        }
+
+        // A field that leads to many entities is one a path goes on through, and is nothing a parameter narrows by.
+        if (owner.EntityPopulationFields.Any(each => each.Id == last))
+        {
+            Fault(
+                ReportErrorCode.IncompatibleBindingField, $"{where}.path", binding.Query, one,
+                $"{bound}, which ends with field '{last}' of {of}, which leads to many entities. A path ends with {takes}: it goes on " +
+                "from here to a field of the entities that field leads to.");
+            return;
+        }
+
+        if (parameter is SelectionParameter)
+        {
+            if (owner.EntityRelationFields.FirstOrDefault(each => each.Id == last) is not { } relation)
+            {
+                if (Kind(owner, last) is { } kind)
+                {
+                    Fault(
+                        ReportErrorCode.IncompatibleBindingField, $"{where}.path", binding.Query, one,
+                        $"{bound}, which ends with field '{last}' of {of}, which is {kind}. A selection narrows by {takes}.");
+                }
+                else
+                {
+                    Fault(
+                        ReportErrorCode.UnknownBindingField, $"{where}.path", binding.Query, one,
+                        $"{bound}, and {of} has no field '{last}'. A selection narrows by {takes}.");
+                }
+            }
+            else if (relation.Target != chosen!.SingularId)
+            {
+                Fault(
+                    ReportErrorCode.IncompatibleBindingField, $"{where}.path", binding.Query, one,
+                    $"{bound}, which ends with field '{last}' of {of}, which leads to one entity '{relation.Target}'. " +
+                    $"The selection is of population '{chosen.PluralId}', whose entity is '{chosen.SingularId}'.");
+            }
+
+            return;
+        }
+
+        var date = new FieldExpression { Path = [last] };
+        ExpressionResult result;
+        try
+        {
+            result = model.ResultOf(owner, date);
+        }
+        catch (ArgumentException refusal)
+        {
+            Fault(ReportErrorCode.UnknownBindingField, $"{where}.path", binding.Query, one, $"{bound}, which ends with field '{last}' of {of}. {refusal.Message}");
+            return;
+        }
+
+        if (result.Kind is not ValueKind.Date || result.Forms.Count > 0)
+        {
+            Fault(
+                ReportErrorCode.IncompatibleBindingField, $"{where}.path", binding.Query, one,
+                $"{bound}, which ends with field '{last}' of {of}, which is {result.InWords}. A period narrows by a field that holds one date.");
+        }
+        else if (leadsThere && model.ManyReadBy(owner, date) is var (readOf, read, by))
+        {
+            // What a row leads to along a path is narrowed by what one of those entities has, and not by what that entity adds up of others.
+            Fault(
+                ReportErrorCode.IncompatibleBindingField, $"{where}.path", binding.Query, one,
+                $"{bound}, which ends with field '{last}' of {of}. That field is worked out from field '{read}' of entity " +
+                $"'{readOf.SingularId}', which leads to many entities" + (by is null ? "" : $", by way of {by}") +
+                ". Along a path, a period narrows by a date that an entity has itself or that an entity it leads to one of has.");
+        }
+    }
+
+    /// <summary>What a field of an entity is, in words, or null when the entity has no such field.</summary>
+    private string? Kind(Population entity, string field)
+    {
+        try
+        {
+            return model.ResultOf(entity, new FieldExpression { Path = [field] }).InWords;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The bindings of the parameter of a report of version 2: each to a query once, by a field of its rows.</summary>
+    private void Fields(ReportParameter parameter, string what, string path)
     {
         var bindings = parameter.Bindings ?? [];
         if (bindings.Count == 0)
@@ -160,6 +455,14 @@ internal sealed class ReportDescriber(SemanticModel model)
                 continue;
             }
 
+            if (binding.RequireMatch is not null)
+            {
+                Fault(
+                    ReportErrorCode.UnsupportedRequireMatch, $"{where}.requireMatch", id, one,
+                    $"{what} says requireMatch of its binding to query '{id}', which this version of the format does not have: a " +
+                    "parameter narrows the rows of a query themselves there. A report that narrows what a row leads to says schemaVersion 3.");
+            }
+
             // A query that is wrong is told of where it stands, and what is bound to it is not judged.
             if (asked.Root is not { } root)
             {
@@ -171,7 +474,8 @@ internal sealed class ReportDescriber(SemanticModel model)
                 Fault(
                     ReportErrorCode.UnsupportedBindingScope, $"{where}.query", id, one,
                     $"{what} is bound to query '{id}', whose node '{followed.Node.Id}' starts from what a row leads to through field " +
-                    $"'{followed.Through}'. For now a parameter narrows a query whose every node is about the members of the row above it.");
+                    $"'{followed.Through}'. In this version of the format a parameter narrows a query whose every node is about the " +
+                    "members of the row above it. A report that narrows such a query says schemaVersion 3.");
             }
 
             Field(binding, what, root, $"{where}.field", one);
@@ -185,7 +489,7 @@ internal sealed class ReportDescriber(SemanticModel model)
 
     private void Field(ParameterBinding binding, string what, QueryNodeDescription root, string where, HashSet<string> one)
     {
-        var field = binding.Field ?? "";
+        var field = binding.Path ?? "";
         var of = $"entity '{root.Entity}', which query '{binding.Query}' asks";
         if (model.FindBySingular(root.Entity) is not { } entity)
         {

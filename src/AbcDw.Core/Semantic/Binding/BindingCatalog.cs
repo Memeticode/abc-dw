@@ -76,6 +76,13 @@ public sealed record CatalogColumn(
     /// says. A calculation takes a decimal that is known to have ten at most as it stands.
     /// </summary>
     public int? Scale { get; init; }
+
+    /// <summary>
+    /// For text: what the database compares and orders the column by, as the engine tells one
+    /// such rule from another. Two columns with the same are set against each other as they
+    /// stand, beside or in place of the comparison that is exact. Null where that is not known.
+    /// </summary>
+    public string? Collation { get; init; }
 }
 
 /// <summary>What AbcDw has a relation registered as. Only these are read by a query.</summary>

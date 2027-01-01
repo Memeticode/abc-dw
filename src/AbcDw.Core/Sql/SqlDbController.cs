@@ -134,9 +134,9 @@ public abstract partial class SqlDbController : ISqlDbController
                 .ThenBy(read => read.Column.Name, StringComparer.Ordinal)
                 .ToArray(),
             GetRelationsQuery => await GetRelationsAsync(cancellationToken),
-            GetRelationColumnsQuery q => await GetRelationColumnsAsync(q.Relation, cancellationToken),
+            GetRelationColumnsQuery q => await GetRelationColumnsAsync(q.Relation, q.WithComments, cancellationToken),
             GetRelationCommentQuery q => await GetRelationCommentAsync(q.Relation, cancellationToken),
-            GetRelationConstraintsQuery q => await GetRelationConstraintsAsync(q.Relation, cancellationToken),
+            GetRelationConstraintsQuery q => await GetRelationConstraintsAsync(q.Relation, q.KeysOnly, cancellationToken),
             GetRelationIndexesQuery q => await GetRelationIndexesAsync(q.Relation, cancellationToken),
             GetRelationKeysQuery q => await GetRelationKeysAsync(q.Relations, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),

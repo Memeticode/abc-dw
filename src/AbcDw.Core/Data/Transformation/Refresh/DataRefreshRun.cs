@@ -344,6 +344,25 @@ public enum DataRefreshScope
 public sealed record DataTransformationPublication(
     string TransformationId, int Revision, Guid ExecutionId, DateTimeOffset PublishedAt, long RowCount);
 
+/// <summary>
+/// That the table of a transformation holds rows that were loaded with an earlier value of an
+/// environment variable its SQL names: the variable was given another value since the table
+/// was last loaded whole.
+/// </summary>
+/// <param name="TransformationId">The transformation.</param>
+/// <param name="Variable">The name of the variable.</param>
+/// <param name="Kind">The kind of value the variable held then.</param>
+/// <param name="Value">The value it had when the table was loaded, as it is written.</param>
+/// <param name="ChangedAt">When the variable was given another value.</param>
+/// <remarks>
+/// The views of the transformation have the value the variable has now, so what a refresh
+/// loads from then on is loaded with that. A reload brings every row of the table to it, and
+/// takes this away. An incremental refresh adds and changes rows and leaves the others as they
+/// were loaded, so this stays.
+/// </remarks>
+public sealed record DataTransformationEarlierValue(
+    string TransformationId, string Variable, EnvironmentVariableKind Kind, string Value, DateTimeOffset ChangedAt);
+
 /// <summary>How a registered transformation stands: what its table holds, and what happened when it was last refreshed.</summary>
 /// <param name="Publication">What its table holds. Null for a transformation that has never been published, whose table is empty.</param>
 /// <param name="LatestExecution">

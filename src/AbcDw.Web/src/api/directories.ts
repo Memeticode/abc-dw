@@ -109,6 +109,16 @@ export interface FileSourceFiles {
   quote: string
   hasHeader: boolean
   columns: FileSourceColumn[]
+  /** The folder a file is moved to once a load has copied it, under the connection's directory. Left out, it stays. */
+  archive?: string
+  /** The folder a file is moved to when a load rejected it for what it holds. Left out, it stays. */
+  rejected?: string
+}
+
+/** The folders the files of a source are moved to. A folder that is null, or empty when it is sent, is none. */
+export interface FileSourceFolders {
+  archive: string | null
+  rejected: string | null
 }
 
 /**
@@ -127,7 +137,7 @@ export interface NewFileSource {
 }
 
 /** What a file is to the source whose pattern takes it. */
-export type DatasetFileState = 'New' | 'Loaded' | 'Changed' | 'Gone'
+export type DatasetFileState = 'New' | 'Loaded' | 'Changed' | 'Gone' | 'Arriving'
 
 /** A file of a dataset: one in the directory that its pattern takes, or one a load copied. */
 export interface DatasetFile {
@@ -137,6 +147,10 @@ export interface DatasetFile {
   modifiedAt: string
   /** How many rows the load that copied it read from it, or null when none has. */
   rows: number | null
+  /** The latest load that rejected the file as it is now, with why, or null when none has. */
+  rejection: { load: number; reason: string } | null
+  /** Where the file is now, when a load moved it to the archive folder, from the connection's directory. */
+  archivedAs: string | null
   loadedAt: string | null
   /** The number of the load that copied it, or null when none has. */
   load: number | null
@@ -149,6 +163,19 @@ export interface DatasetFiles {
   quote: string | null
   hasHeader: boolean
   columns: FileSourceColumn[]
+  /** The folder a file is moved to once a load has copied it, or null when it stays where it arrived. */
+  archive: string | null
+  /** The folder a file is moved to when a load rejected it for what it holds, or null when it stays. */
+  rejected: string | null
+  /**
+   * The directory the files arrive in as it is now: as the source's directory is written, with the value
+   * of each environment variable it names in place of the tag. Null when that cannot be said.
+   */
+  directoryNow: string | null
+  /** The archive folder as it is now, or null when there is none or it cannot be said. */
+  archiveNow: string | null
+  /** The rejected folder as it is now, or null when there is none or it cannot be said. */
+  rejectedNow: string | null
   files: DatasetFile[]
   /** Why the directory could not be read, or null when it was. The files are then those the loads copied. */
   error: string | null
@@ -157,11 +184,33 @@ export interface DatasetFiles {
 /** What a load copies: the files that are new or have changed, or every file there is in place of everything. */
 export type DatasetLoadType = 'Incremental' | 'Reload'
 
+/** Something that is wrong with a file, which keeps a load from copying it. */
+export interface FileProblem {
+  /** The line of the file it is on, counted from 1, or null when it is about the file as a whole. */
+  line: number | null
+  message: string
+}
+
+/** What reading a file whole, without loading it, came to. */
+export interface FileCheck {
+  name: string
+  state: DatasetFileState
+  size: number
+  modifiedAt: string
+  /** How many rows of the file read as rows of the source's table. */
+  rows: number
+  /** How many things are wrong with the file. Zero says a load would copy it. */
+  problemCount: number
+  /** What is wrong with it, in the order of its lines: the first 100 when there are more. */
+  problems: FileProblem[]
+}
+
 /** One load of a dataset of files, as it was recorded. */
 export interface DatasetLoad {
   number: number
   type: DatasetLoadType
-  status: 'Succeeded' | 'Failed'
+  /** Incomplete: it rejected one file or more and copied the others. Failed: it copied nothing. */
+  status: 'Succeeded' | 'Incomplete' | 'Failed'
   startedAt: string
   endedAt: string
   filesLoaded: number
@@ -172,6 +221,8 @@ export interface DatasetLoad {
   error: string | null
   startedBy: string | null
   comment: string | null
+  /** The files it rejected, each with why. A rejected file was not copied and changed nothing. */
+  rejected: { name: string; reason: string }[]
 }
 
 /** What each delimiter a form offers is called. */
@@ -274,6 +325,21 @@ export const createFileSource = (source: NewFileSource) => api.post<unknown>('/d
 
 /** How the files of a source of files are read, and its files, each new, loaded, changed, or gone. */
 export const getSourceFiles = (sourceId: string) => api.get<DatasetFiles>(`${sourcePathOf(sourceId)}/files`)
+
+/** What giving a source of files its folders would do, in place of those it has. */
+export const previewSetSourceFolders = (sourceId: string, folders: FileSourceFolders) =>
+  api.put<Preview>(`${sourcePathOf(sourceId)}/folders?preview=true`, folders)
+
+/** Gives a source of files the folders its files are moved to, in place of those it had. */
+export const setSourceFolders = (sourceId: string, folders: FileSourceFolders) =>
+  api.put<FileSourceFolders>(`${sourcePathOf(sourceId)}/folders`, folders)
+
+/**
+ * Checks the files a load of a source would copy, without loading anything: each is read whole,
+ * and everything that is wrong with it is told. It is for engineers.
+ */
+export const checkSourceFiles = (sourceId: string, type: DatasetLoadType = 'Incremental') =>
+  api.get<FileCheck[]>(`${sourcePathOf(sourceId)}/files/check?type=${type}`)
 
 /** The loads of a source of files, the latest first. */
 export const getSourceLoads = (sourceId: string) => api.get<DatasetLoad[]>(`${sourcePathOf(sourceId)}/loads`)

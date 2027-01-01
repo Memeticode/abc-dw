@@ -191,7 +191,7 @@ public abstract class DataValidationChangeContractTests(SqlEngineFixture engine)
         var added = await Validations.AddAsync(Failing(sales, "amount IS NULL"), Ada);
         var subject = SubjectOf(sales);
         var before = (await Validations.GetAsync(subject, added.Number))!;
-        var view = DataValidationView.Of(added).Name;
+        var view = DataValidationView.NameOf(added);
         await Controller.ExecuteAsync(new DropObjectCommand(view, SqlObjectKind.View));
 
         // As it is, give or take the spaces around what was typed.

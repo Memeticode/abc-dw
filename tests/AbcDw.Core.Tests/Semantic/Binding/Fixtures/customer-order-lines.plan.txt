@@ -73,10 +73,8 @@ node all: one row, at $.root
             sum(sum(r1r1.item_net) of r1r1) Number, which is attribute 'total-worth' of population 'orders': nothing for a row that leads to no member, or to none that has a value
             maximum(count() of r1r1) Integer, which is attribute 'most-lines' of population 'orders': nothing for a row that leads to no member, or to none that has a value
             average(count() of r1r1) Number, which is attribute 'average-lines' of population 'orders': nothing for a row that leads to no member, or to none that has a value
-            count() where greater-than(line-count, 1) Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
-              of the members where greater-than(line-count, 1): greater-than(count() of r1r1, :c0)
-            sum(r1.net) where greater-than(line-count, 1) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
-              of the members where greater-than(line-count, 1): greater-than(count() of r1r1, :c1)
+            count() where greater-than(count() of r1r1, :c0) Integer, which is attribute 'order-count' of population 'orders': zero for a row that leads to no member
+            sum(r1.net) where greater-than(count() of r1r1, :c1) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value
       counts each entity once when
         crm.account has one row for each (account_no) and none empty: the database holds it to one row for each
       members
@@ -91,8 +89,8 @@ node all: one row, at $.root
         direct: Number, may be empty = sum(sum(r1r1.item_net) of r1r1) of r1
         most-lines: Integer, may be empty = maximum(count() of r1r1) of r1
         average-lines: Number, may be empty = average(count() of r1r1) of r1
-        large-orders: Integer = count() where greater-than(line-count, 1) of r1
-        large-amount: Number, may be empty = sum(r1.net) where greater-than(line-count, 1) of r1
+        large-orders: Integer = count() where greater-than(count() of r1r1, :c0) of r1
+        large-amount: Number, may be empty = sum(r1.net) where greater-than(count() of r1r1, :c1) of r1
       ordered by
         id, which is not shown ascending, nothing last, to keep one order
       is read within

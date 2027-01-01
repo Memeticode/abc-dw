@@ -67,7 +67,8 @@ public sealed class DirectoryAgentToolApiTests(ApiFixture api) : AgentApiTests(a
                 Use("r4", "directory_contents", """{"id":"share","directory":"exports"}"""),
                 Use("r5", "directory_file_preview", """{"id":"share","name":"orders_01.csv","directory":"exports","limit":1,"hasHeader":true}"""),
                 Use("r6", "file_source_files", Orders),
-                Use("r7", "file_source_loads", Orders))
+                Use("r7", "file_source_check", Orders),
+                Use("r8", "file_source_loads", Orders))
             .Says("There is one source of files, loaded once.");
         await using var own = await StartAsync(script);
         await CreateOrdersAsync(own);
@@ -90,7 +91,7 @@ public sealed class DirectoryAgentToolApiTests(ApiFixture api) : AgentApiTests(a
         Assert.Equal(
             ["id", "connectionId", "directory", "files"], creates["required"]!.AsArray().Select(name => name!.GetValue<string>()));
         Assert.Equal(
-            ["pattern", "delimiter", "quote", "hasHeader", "columns"],
+            ["pattern", "delimiter", "quote", "hasHeader", "columns", "archive", "rejected"],
             creates["properties"]!["files"]!["properties"]!.AsObject().Select(property => property.Key));
 
         // What a tool reads is what the API answers the same user for the same request, to the letter.
@@ -103,6 +104,7 @@ public sealed class DirectoryAgentToolApiTests(ApiFixture api) : AgentApiTests(a
             "/api/directory-connections/share/contents?directory=exports",
             "/api/directory-connections/share/files/orders_01.csv/preview?directory=exports&limit=1&hasHeader=true",
             "/api/data-sources/orders/files",
+            "/api/data-sources/orders/files/check",
             "/api/data-sources/orders/loads",
         ];
         Assert.Equal(paths.Length, read.Length);
@@ -118,7 +120,8 @@ public sealed class DirectoryAgentToolApiTests(ApiFixture api) : AgentApiTests(a
         Assert.Equal("orders", JsonNode.Parse(read[3].Content)!["files"]![0]!["sourceId"]!.GetValue<string>());
         Assert.Equal("order_id", JsonNode.Parse(read[4].Content)!["columns"]![0]!["name"]!.GetValue<string>());
         Assert.Equal("Loaded", JsonNode.Parse(read[5].Content)!["files"]![0]!["state"]!.GetValue<string>());
-        Assert.Equal("First load", JsonNode.Parse(read[6].Content)![0]!["comment"]!.GetValue<string>());
+        Assert.Empty(JsonNode.Parse(read[6].Content)!.AsArray());
+        Assert.Equal("First load", JsonNode.Parse(read[7].Content)![0]!["comment"]!.GetValue<string>());
         Assert.Equal(FileReadingTools, chat["messages"]![3]!["calls"]!.AsArray().Select(call => call!["tool"]!.GetValue<string>()));
     }
 
@@ -188,6 +191,14 @@ public sealed class DirectoryAgentToolApiTests(ApiFixture api) : AgentApiTests(a
             load["comment"]!.GetValue<string>()));
         Assert.Equal(2, (await ReadOkAsync("/api/data-sources/orders/datasets/orders/rows"))["totalRowCount"]!.GetValue<int>());
 
+        // The source is given a folder for the files its loads copied, which the next load moves them to.
+        Directory.CreateDirectory(Path.Combine(path, "archive"));
+        var (foldering, _) = await MakeAsync("file_source_folders_change", """{"id":"orders","archive":"archive"}""");
+        Assert.Equal(("Plan", false), (foldering["preview"]!.GetValue<string>(), foldering["keepsWhy"]!.GetValue<bool>()));
+        files = await ReadOkAsync("/api/data-sources/orders/files");
+        Assert.Equal("archive", files["archive"]!.GetValue<string>());
+        Assert.Null(files["rejected"]);
+
         // The connection is pointed at another directory, and dropped once no source reads files of it. The
         // source is dropped whole, with the tool every source is dropped with.
         var other = CreateDirectory();
@@ -227,14 +238,15 @@ public sealed class DirectoryAgentToolApiTests(ApiFixture api) : AgentApiTests(a
         // holds before a source reads it, and none that changes anything.
         await AskAsync(consumer, "What can you do with files?");
         Assert.Equal(
-            FileReadingTools.Except(["directories_allowed", "directory_contents", "directory_file_preview"]),
+            FileReadingTools.Except(["directories_allowed", "directory_contents", "directory_file_preview", "file_source_check"]),
             Listed(Results(script.Requests[1])[0].Content, "files"));
 
         // An engineer's agent makes sources of files and loads them, and makes no connection: that takes an administrator.
         var chat = await AskAsync(engineer, "Reload the orders.");
         var forEngineer = Results(script.Requests[3]);
         Assert.Equal(
-            [.. FileReadingTools, "file_source_create", "file_source_load_start"], Listed(forEngineer[0].Content, "files"));
+            [.. FileReadingTools, "file_source_create", "file_source_folders_change", "file_source_load_start"],
+            Listed(forEngineer[0].Content, "files"));
         Assert.Equal(
             [
                 "Data source 'orders' already exists.",

@@ -87,6 +87,10 @@ public sealed class PostgresDatabaseTests(PostgresFixture postgres) : DatabaseCo
 
 public sealed class PostgresDeploymentEnvironmentTests(PostgresFixture postgres) : DeploymentEnvironmentContractTests(postgres);
 
+public sealed class PostgresEnvironmentVariableTests(PostgresFixture postgres) : EnvironmentVariableContractTests(postgres);
+
+public sealed class PostgresEnvironmentVariableSqlTests(PostgresFixture postgres) : EnvironmentVariableSqlContractTests(postgres);
+
 public sealed class PostgresSecretStoreTests(PostgresFixture postgres) : SecretStoreContractTests(postgres);
 
 public sealed class PostgresUserAccessTests(PostgresFixture postgres) : UserAccessContractTests(postgres);
@@ -118,6 +122,8 @@ public sealed class PostgresLinkContractTests(PostgresFixture postgres) : LinkCo
 public sealed class PostgresDataConnectionContractTests(PostgresFixture postgres) : DataConnectionContractTests(postgres);
 
 public sealed class PostgresDataTransformationTests(PostgresFixture postgres) : DataTransformationContractTests(postgres);
+
+public sealed class PostgresDataTransformationReadableTests(PostgresFixture postgres) : DataTransformationReadableContractTests(postgres);
 
 public sealed class PostgresDataRefreshTests(PostgresFixture postgres) : DataRefreshContractTests(postgres);
 
@@ -167,8 +173,16 @@ public sealed class PostgresScalarExpressionTests(PostgresFixture postgres) : Sc
 
 public sealed class PostgresPopulationExpressionTests(PostgresFixture postgres) : PopulationExpressionContractTests(postgres);
 
+public sealed class PostgresPathFilterTests(PostgresFixture postgres) : PathFilterContractTests(postgres);
+
+public sealed class PostgresPathFilterEdgeTests(PostgresFixture postgres) : PathFilterEdgeContractTests(postgres);
+
+public sealed class PostgresPageLookupTests(PostgresFixture postgres) : PageLookupContractTests(postgres);
+
 public sealed class PostgresSemanticControllerTests(PostgresFixture postgres) : SemanticControllerContractTests(postgres);
 
 public sealed class PostgresReportControllerTests(PostgresFixture postgres) : ReportControllerContractTests(postgres);
 
 public sealed class PostgresReportDateRangeTests(PostgresFixture postgres) : ReportDateRangeContractTests(postgres);
+
+public sealed class PostgresReportSelectionTests(PostgresFixture postgres) : ReportSelectionContractTests(postgres);

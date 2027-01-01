@@ -74,14 +74,22 @@ public sealed class ApiFixture : IAsyncLifetime
     public ISqlDbController Sql => Api.Sql;
 
     /// <summary>
-    /// The settings the shared API connects with: those the container gives, with a minute for
-    /// a connection to be let in. A whole run keeps the machine busy, and on a busy machine a
-    /// connection is now and then accepted and then not answered for longer than the fifteen
-    /// seconds a client waits when nobody says, which failed the test that asked for it. Every
-    /// database a test makes for itself is connected to with settings made from these.
+    /// How long a connection of the tests waits to be let in, in seconds. A whole run keeps the
+    /// machine busy, and on a busy machine a connection is now and then accepted and then not
+    /// answered for longer than the fifteen seconds a client waits when nobody says, which
+    /// failed the test that asked for it. Where Docker runs in a machine of its own that gives
+    /// its memory back every few minutes, that lasts a minute or two, and a minute proved too
+    /// short: the engines' fixture says what was measured.
+    /// </summary>
+    private const int SecondsToConnect = 180;
+
+    /// <summary>
+    /// The settings the shared API connects with: those the container gives, with the time for
+    /// a connection to be let in that a busy machine asks for. Every database a test makes for
+    /// itself is connected to with settings made from these.
     /// </summary>
     public string ConnectionString =>
-        new NpgsqlConnectionStringBuilder(Container.GetConnectionString()) { Timeout = 60 }.ConnectionString;
+        new NpgsqlConnectionStringBuilder(Container.GetConnectionString()) { Timeout = SecondsToConnect }.ConnectionString;
 
     public async ValueTask InitializeAsync()
     {

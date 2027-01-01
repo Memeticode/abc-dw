@@ -127,6 +127,73 @@ public sealed class FileSourceTests
 
 public sealed class DirectorySourceTests
 {
+    [Theory]
+    [InlineData("orders_01.csv", "archived", 1, "orders_01.archived.20270102-060012.csv")]
+    [InlineData("orders_01.csv", "rejected", 1, "orders_01.rejected.20270102-060012.csv")]
+    [InlineData("orders_01.csv", "archived", 2, "orders_01.archived.20270102-060012-2.csv")]
+    [InlineData("orders.2026.tsv", "archived", 1, "orders.2026.archived.20270102-060012.tsv")]
+    [InlineData("orders", "archived", 1, "orders.archived.20270102-060012")]
+    [InlineData(".orders", "archived", 1, ".orders.archived.20270102-060012")]
+    public void FileThatIsMovedIsNamedWithWhatBecameOfItAndWhenBeforeItsExtension(string name, string mark, int copy, string moved)
+    {
+        // The moment is said as it is in UTC, whatever offset it was given with.
+        var at = new DateTimeOffset(2027, 1, 2, 8, 0, 12, 345, TimeSpan.FromHours(2));
+
+        Assert.Equal(moved, FileSource.MovedName(name, mark, at, copy));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("exports/2026")]
+    [InlineData("{env:stage}")]
+    [InlineData("exports/{env:stage}")]
+    [InlineData("exports/{env:stage}/in_{env:region}_files")]
+    public void DirectoryIsWrittenAsAPathWhereAPartCanBeAVariable(string written)
+    {
+        AllowedDirectories.CheckWritten(written);
+        new DataSource { Id = "orders", DirectoryConnectionId = "share", Directory = written }.Check();
+    }
+
+    [Theory]
+    [InlineData("exports/{env stage}", "'{env stage}' is not a tag that can be read.")]
+    [InlineData("exports/{env:Stage}", "'{env:Stage}' is not a tag that can be read.")]
+    [InlineData("../{env:stage}", "'../{env:stage}' cannot be the directory of a data source.")]
+    [InlineData("exports/{env:stage}/", "'exports/{env:stage}/' cannot be the directory of a data source.")]
+    [InlineData("C:/{env:stage}", "'C:/{env:stage}' cannot be the directory of a data source.")]
+    public void DirectoryThatIsNotWrittenAsOneIsRefusedAsItWasWritten(string written, string reason)
+    {
+        Assert.StartsWith(reason, Assert.Throws<ArgumentException>(() => AllowedDirectories.CheckWritten(written)).Message);
+        Assert.Throws<ArgumentException>(
+            () => new DataSource { Id = "orders", DirectoryConnectionId = "share", Directory = written }.Check());
+
+        // What a path comes to with the values in place holds no tag, and is held to the rules as it stands.
+        Assert.Throws<ArgumentException>(() => AllowedDirectories.CheckRelative("exports/{env:stage}"));
+    }
+
+    [Fact]
+    public void FoldersAreDirectoriesOtherThanTheOneTheFilesArriveInAndOtherThanEachOther()
+    {
+        new FileSourceFolders().Check("exports");
+        new FileSourceFolders("exports/archive", "exports/rejected").Check("exports");
+        new FileSourceFolders("archive").Check("");
+        new FileSourceFolders("", "rejected").Check("exports");
+        new FileSourceFolders("archive/{env:stage}", "rejected/{env:stage}").Check("exports/{env:stage}");
+        Assert.False(FileSourceFolders.None.Any);
+        Assert.True(new FileSourceFolders(Rejected: "rejected").Any);
+
+        Assert.StartsWith(
+            "The archive folder is the directory the files arrive in.",
+            Assert.Throws<ArgumentException>(() => new FileSourceFolders("Exports").Check("exports")).Message);
+        Assert.StartsWith(
+            "The rejected folder is the directory the files arrive in.",
+            Assert.Throws<ArgumentException>(() => new FileSourceFolders("archive", "").Check("")).Message);
+        Assert.StartsWith(
+            "The archive folder and the rejected folder are the same directory.",
+            Assert.Throws<ArgumentException>(() => new FileSourceFolders("moved", "Moved").Check("exports")).Message);
+        Assert.Throws<ArgumentException>(() => new FileSourceFolders("../archive").Check("exports"));
+        Assert.Throws<ArgumentException>(() => new FileSourceFolders(Rejected: "C:\\rejected").Check("exports"));
+    }
+
     [Fact]
     public void SourceThatIsADirectoryIsOneAndHasASchemaForTheTablesOfItsFiles()
     {

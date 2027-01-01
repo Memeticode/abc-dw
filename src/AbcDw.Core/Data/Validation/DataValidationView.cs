@@ -26,13 +26,18 @@ public static class DataValidationView
 
     /// <summary>The view that a validation is in the database.</summary>
     /// <param name="validation">The definition, with the number it was given.</param>
-    public static SqlView Of(DataValidation validation)
+    /// <param name="values">
+    /// The environment variables the validation's SQL names, whose values stand in the view in
+    /// place of the tags that name them. <see cref="EnvironmentValues.None"/> for SQL that names none.
+    /// </param>
+    public static SqlView Of(DataValidation validation, EnvironmentValues values)
     {
         ArgumentNullException.ThrowIfNull(validation);
+        ArgumentNullException.ThrowIfNull(values);
         return new SqlView
         {
-            Name = NameOf(validation.Subject, validation.Level, validation.Number),
-            Definition = validation.Sql.Trim(),
+            Name = NameOf(validation),
+            Definition = values.Apply(validation.Sql.Trim()),
 
             // Its SQL was written by a user, so it reads what the engineer's role may read and nothing else.
             Owner = AbcDwRoles.Engineer,
@@ -45,6 +50,13 @@ public static class DataValidationView
     /// The letter is <c>r</c> for a validation of rows and <c>a</c> for an aggregate one.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The number is not from 1 to <see cref="DataValidation.MaxNumber"/>.</exception>
+    /// <summary>The name of the view of a validation.</summary>
+    public static SqlObjectName NameOf(DataValidation validation)
+    {
+        ArgumentNullException.ThrowIfNull(validation);
+        return NameOf(validation.Subject, validation.Level, validation.Number);
+    }
+
     public static SqlObjectName NameOf(DataValidationSubject subject, DataValidationLevel level, int number)
     {
         ArgumentNullException.ThrowIfNull(subject);

@@ -350,7 +350,7 @@ internal static class ValidationEndpoints
             validation.Severity,
             validation.Sql,
             validation.Revision,
-            RelationNameDto.From(DataValidationView.Of(validation).Name),
+            RelationNameDto.From(DataValidationView.NameOf(validation)),
             state.CreatedAt,
             state.CreatedBy,
             state.ChangedAt,

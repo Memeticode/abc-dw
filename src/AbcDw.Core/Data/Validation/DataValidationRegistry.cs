@@ -379,6 +379,9 @@ internal static class DataValidationRegistry
     /// <summary>The filter that leaves out the validations that were removed.</summary>
     public static SqlFilter[] NotRemoved { get; } = [new SqlFilter(RemovedAt, SqlFilterOperator.IsNull)];
 
+    /// <summary>The filter that finds the validations whose SQL may name an environment variable.</summary>
+    public static SqlFilter[] SqlMayNameAVariable { get; } = [new SqlFilter(Sql, SqlFilterOperator.Contains, "{env")];
+
     /// <summary>The order validations and their checks are read in: by number.</summary>
     public static SqlSort[] ByNumber { get; } = [new(Number)];
 

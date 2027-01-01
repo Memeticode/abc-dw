@@ -59,6 +59,19 @@ public interface ISqlDialect
     string ReadAs(SqlColumn column, SqlColumnReading? reading = null);
 
     /// <summary>
+    /// A value written as the engine writes one in SQL, for a value that is to stand in SQL
+    /// someone else wrote: text is quoted, with every quote in it doubled, and a value of
+    /// another kind is written so that it is of that kind wherever it stands and whatever it
+    /// is, so that giving a variable another value does not change the type of what holds it.
+    /// </summary>
+    /// <param name="value">
+    /// The value: a <see cref="string"/>, a <see cref="long"/>, a <see cref="decimal"/>, a
+    /// <see cref="DateOnly"/>, or a <see cref="bool"/>.
+    /// </param>
+    /// <exception cref="NotSupportedException">The value is of another type.</exception>
+    string Literal(object value);
+
+    /// <summary>
     /// The statements that load a table from a relation, written as the body of a procedure
     /// that takes no parameters. Every row the relation returns is added to the table, or,
     /// when the table already has a row with the same key, that row is given the values the

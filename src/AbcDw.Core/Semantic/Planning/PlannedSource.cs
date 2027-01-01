@@ -45,11 +45,13 @@ public sealed class PlannedSource
 /// no order keeps its row, with a count of zero and nothing for a sum.
 /// </para>
 /// <para>
-/// The members are the entities that lead back to the row, every one of them. That is all of
-/// what settles them. A condition on the rows of the node says which rows there are, and
-/// takes no member away from any row. Two fields that lead back by a relation field to
-/// entities of the same population are two of these, each over its own members, also where
-/// both are read from the same relation.
+/// The members are the entities that lead back to the row, every one of them, or what the
+/// path filters of the context that go through the field leave of them
+/// (<see cref="Conditions"/>). That is all of what settles them. A condition on the rows of
+/// the node says which rows there are, and takes no member away from any row. Two fields
+/// that lead back by a relation field to entities of the same population are two of these,
+/// each over its own members, also where both are read from the same relation. So are the
+/// members of one field as two sets of path filters leave them.
 /// </para>
 /// <para>
 /// What an expression takes of those members, by a <c>where</c>, by a subset of their
@@ -112,7 +114,31 @@ public sealed class PlannedRelated
 
     /// <summary>What is worked out from the members, each once however often it is asked.</summary>
     public required IReadOnlyList<PlannedRelatedMeasure> Measures { get; init; }
+
+    /// <summary>
+    /// The path filters of the context that narrow the members, in the order the context has
+    /// them, each with the fields it is followed by. None where the members are every entity
+    /// that leads back. The same field is read once for each set of filters that reaches
+    /// it: the orders of a customer as they are, and beside them the orders that a filter
+    /// on its open orders leaves.
+    /// </summary>
+    public IReadOnlyList<PlannedPathFilter> NarrowedAlong { get; init; } = [];
+
+    /// <summary>
+    /// What those path filters leave of the members, as conditions every member meets before
+    /// anything is made of them: the condition of each filter whose path ends at the members
+    /// (<see cref="PredicateOrigin.PathFilter"/>), and that a member still leads to one of
+    /// each collection a path goes on through (<see cref="PredicateOrigin.PathMatch"/>).
+    /// They are of the members, and so of everything that is worked out from them: what an
+    /// expression takes some of them by is asked of those that are left.
+    /// </summary>
+    public IReadOnlyList<PlannedPredicate> Conditions { get; init; } = [];
 }
+
+/// <summary>A path filter of the context, as a plan names it where it narrows something.</summary>
+/// <param name="Id">The ID of the filter.</param>
+/// <param name="Through">The IDs of the fields it is followed by, in order, as the context names them.</param>
+public sealed record PlannedPathFilter(string Id, IReadOnlyList<string> Through);
 
 /// <summary>
 /// One thing the members a row leads to come to, as a plan works it out: one aggregate, of one
@@ -143,6 +169,9 @@ public sealed class PlannedRelatedMeasure
     /// members meet to count for it, such as <c>sum(amount) where is-open</c>. It is what
     /// tells one thing the members come to from another: the same aggregate over the same
     /// members is worked out once, whichever attributes and fields are worked out from it.
+    /// Written so, it holds the values its conditions state, so it is for telling one thing
+    /// from another and is not shown: what a plan says of itself as text is made of
+    /// <see cref="Argument"/> and <see cref="Conditions"/>, as they are found in the data.
     /// </summary>
     public required string Said { get; init; }
 

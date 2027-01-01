@@ -243,6 +243,29 @@ public sealed class PopulationExpressionBindingTests
     }
 
     [Fact]
+    public void AConditionAnExpressionTakesMembersByNamesTheDefinitionThatStatesIt()
+    {
+        static string?[] Declared(PlannedMembership members) =>
+            members.Predicates.Where(predicate => predicate.Origin is PredicateOrigin.Taken).Select(predicate => predicate.DeclaredBy).ToArray();
+
+        // A subset of the population, and a field that leads to many by an expression, are named where what they
+        // take is asked: a plan says whose condition it is, and holds no value for it.
+        var plan = Plan(QueryFixtures.Read("customers-open-orders.query.json"));
+        Assert.Equal(["field 'open-orders' of population 'orders'"], Declared(plan.Root.Children[0].Node.Members));
+        Assert.Equal(
+            ["field 'open-orders' of population 'orders'", "field 'overdue-open-orders' of entity 'customer'"],
+            Declared(plan.Root.Children[1].Node.Members));
+        Assert.Contains("        is taken by field 'overdue-open-orders' of entity 'customer': t0.late\n", plan.ToText());
+
+        // A condition the expression that is worked out states itself has no other definition to name.
+        var rates = Plan(QueryFixtures.Read("open-rates.query.json"));
+        Assert.Equal(["field 'open-orders' of population 'orders'"], Declared(Measure(rates, "open").Members));
+        var atOnce = Assert.IsType<PlannedFunction>(rates.Root.Outputs.Single(each => each.Id == "at-once").Value);
+        Assert.Equal([null], Declared(Assert.IsType<PlannedMeasure>(atOnce.Arguments[0]).Members));
+        Assert.Contains("        is taken by an expression: equals(t0.state_code, :c", rates.ToText());
+    }
+
+    [Fact]
     public void TheEntitiesOfAnEntityARowLeadsToAreSetAgainstThatEntityAndAFieldTakenOfAnotherTakesWhatBothTake()
     {
         var model = With(

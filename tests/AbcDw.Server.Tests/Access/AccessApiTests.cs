@@ -41,11 +41,12 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
     /// <summary>
     /// What whoever is signed in sends something other than a GET to, whatever their role: what is a user's
     /// own, which is their chats with the agent, and what changes nothing but carries too much for a GET,
-    /// which is checking a report, reading a page of one, reading a page of a query, and reading a page of
-    /// the entities of a population as they are listed without one.
+    /// which is checking a report, reading a page of one, listing what a selection of one can be chosen
+    /// from, reading a page of a query, and reading a page of the entities of a population as they are
+    /// listed without one.
     /// </summary>
     private static readonly string[] ForEveryoneToChange =
-        ["/api/agent", "/api/reports/describe", "/api/reports/pages", "/api/semantic/queries/pages", "/api/semantic/members/pages"];
+        ["/api/agent", "/api/reports/describe", "/api/reports/pages", "/api/reports/options", "/api/semantic/queries/pages", "/api/semantic/members/pages"];
 
     /// <summary>The parts of the API that only an administrator changes.</summary>
     private static readonly string[] ForAdministratorsToChange =
@@ -63,12 +64,15 @@ public sealed class AccessApiTests(ApiFixture api) : ApiTests(api)
 
     /// <summary>
     /// Whether an endpoint looks into a directory of a connection: what it holds, or what a file of it says,
-    /// before any data source reads it. That is for those who make data sources, and so not for a consumer.
+    /// before any data source reads it, or what is wrong with the files a source has not loaded yet. That is
+    /// for those who make and load data sources, and so not for a consumer.
     /// </summary>
     private static bool IsLookingIntoADirectory((string Method, string Path) endpoint) =>
-        endpoint.Path.StartsWith("/api/directory-connections/", StringComparison.Ordinal)
-        && (endpoint.Path.EndsWith("/contents", StringComparison.Ordinal)
-            || endpoint.Path.EndsWith("/preview", StringComparison.Ordinal));
+        (endpoint.Path.StartsWith("/api/directory-connections/", StringComparison.Ordinal)
+            && (endpoint.Path.EndsWith("/contents", StringComparison.Ordinal)
+                || endpoint.Path.EndsWith("/preview", StringComparison.Ordinal)))
+        || (endpoint.Path.StartsWith("/api/data-sources/", StringComparison.Ordinal)
+            && endpoint.Path.EndsWith("/files/check", StringComparison.Ordinal));
 
     private static bool StartsWithAny(string path, string[] parts) =>
         parts.Any(part => path.StartsWith(part, StringComparison.Ordinal));

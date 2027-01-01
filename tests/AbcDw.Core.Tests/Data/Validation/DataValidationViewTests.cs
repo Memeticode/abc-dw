@@ -94,7 +94,7 @@ public sealed class DataValidationViewTests
             Number = 7,
             Name = "Paid is not more than the amount",
             Sql = "\n  SELECT order_id FROM warehouse.sales_orders WHERE paid > amount  \n",
-        });
+                }, EnvironmentValues.None);
 
         Assert.Equal(new SqlObjectName("validation", "sales_orders__r0007"), view.Name);
         Assert.Equal("SELECT order_id FROM warehouse.sales_orders WHERE paid > amount", view.Definition);
@@ -110,7 +110,7 @@ public sealed class DataValidationViewTests
             Level = DataValidationLevel.Aggregate,
             Name = "The newest order is of today",
             Sql = "SELECT MAX(ordered_on) AS newest FROM warehouse.sales_orders HAVING MAX(ordered_on) <> CURRENT_DATE",
-        });
+        }, EnvironmentValues.None);
 
         Assert.Equal(new SqlObjectName("validation", "sales_orders__a0008"), view.Name);
         Assert.Equal(

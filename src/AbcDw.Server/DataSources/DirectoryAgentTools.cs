@@ -30,8 +30,21 @@ internal static class DirectoryAgentTools
         "pattern takes, such as orders_*.csv, read as delimited text into one table, which has the source's ID, so " +
         "SQL reads it as source_orders.orders. A directory is read by as many sources as it holds kinds of file, and " +
         "a file by one of them. Making a source creates its table and copies no rows. A load copies them: an " +
-        "incremental load the files that are new or have changed, a reload all of them. The source is read, " +
-        "described, and dropped with the tools for data sources.");
+        "incremental load the files that are new or have changed, a reload all of them. A source can have an " +
+        "archive folder, where a file is moved once it was copied, and a rejected folder, where one is moved that " +
+        "was rejected. A part of a source's directory, or of a folder, can be an environment variable, written " +
+        "{env:name}, such as exports/{env:stage}: the source then reads whichever directory that is when it is " +
+        "read, and follows the variable when its value changes. environment_variable_list gives the variables. " +
+        "The source is read, described, and dropped with the tools for data sources.");
+
+    private static (string, JsonObject) ArchiveFolder => ("archive", Text(
+        "The folder a file is moved to once a load has copied it: a directory under the connection's that is there " +
+        "already, written as the names of the directories on the way with a / between them, such as exports/archive. " +
+        "A part can be an environment variable, as {env:name}. Left out or empty, a copied file stays where it arrived."));
+
+    private static (string, JsonObject) RejectedFolder => ("rejected", Text(
+        "The folder a file is moved to when a load rejected it for what it holds, written the same way, such as " +
+        "exports/rejected. Left out or empty, a rejected file stays where it arrived."));
 
     private static (string, JsonObject) Id =>
         ("id", Text("The ID of the data source of files, as data_source_list gives it: one whose 'type' is Directory."));
@@ -136,22 +149,52 @@ internal static class DirectoryAgentTools
         Reads(
             "file_source_files",
             "/data-sources/{id}/files",
-            "Reads how the files of a data source of files are read (its pattern, delimiter, quote, whether a first line names the columns, and where each column is found) and its files: each New, Loaded, Changed since it was loaded, or Gone from the directory.",
+            "Reads how the files of a data source of files are read (its pattern, delimiter, quote, whether a first line names the columns, and where each column is found), its archive and rejected folders when it has them, and its files: each New, Loaded, Changed since it was loaded, Arriving, or Gone.",
             Takes([Id], "id")) with
         {
             Details =
+                "'directoryNow', 'archiveNow', and 'rejectedNow' are the source's directory and folders as they are now, with " +
+                "the value of each environment variable they name in place of the tag. " +
                 "An incremental load would copy the files that are New or Changed, which is how to tell what the next load " +
-                "does. A file that is Gone keeps its rows until a reload. When the directory could not be read, 'error' " +
-                "says why and the files are those the loads copied.",
+                "does. A file that is Arriving was written in the last minute and is left for the next load. A Loaded " +
+                "file with 'archivedAs' was moved to the archive folder, under that name. A file that is Gone keeps its " +
+                "rows until a reload. A file with a 'rejection' was rejected by that " +
+                "load as it is now, for that 'reason': it was not copied, and is tried again by the next load, so it " +
+                "needs putting right first. When the directory could not be read, 'error' says why and the files are " +
+                "those the loads copied.",
+        },
+
+        Reads(
+            "file_source_check",
+            "/data-sources/{id}/files/check",
+            "Checks the files a load of a data source of files would copy, without loading anything: each file is read from its first line to its last as a load would read it, and the answer says for each how many rows read well and everything that is wrong with it, with the line.",
+            Takes(
+                [
+                    Id,
+                    ("type", OneOf(
+                        "Which load's files to check: 'Incremental', which it is when left out, for the files that are new or have changed, or 'Reload' for every file in the directory.",
+                        Enum.GetNames<DatasetLoadType>())),
+                ],
+                "id")) with
+        {
+            Details =
+                "It takes an engineer, writes nothing, and can take long for large files. A file whose 'problemCount' is 0 " +
+                "would be copied by a load, and one with problems would be rejected while the others are copied. A problem has the 'line' it is on, or none when it is about the file as a " +
+                "whole, such as a first line that does not name a column of the source. Of a file with many problems the " +
+                $"first {FileCheck.MaxProblemsKept} are given and 'problemCount' counts them all. Check before " +
+                "file_source_load_start, and say which files have problems and what they are.",
         },
 
         Reads(
             "file_source_loads",
             "/data-sources/{id}/loads",
-            "Lists the loads of a data source of files, the latest first: each with its number, whether it was incremental or a reload, whether it succeeded, when, how many files and rows it copied and removed, who started it, and why it failed when it did.",
+            "Lists the loads of a data source of files, the latest first: each with its number, whether it was incremental or a reload, how it ended, when, how many files and rows it copied and removed, the files it rejected with why, who started it, and why it failed when it did.",
             Takes([Id], "id")) with
         {
-            Details = "The 'error' of a load that failed names the file, and the line where it is about one. A failed load copied nothing.",
+            Details =
+                "'status' is Succeeded, Incomplete, or Failed. An Incomplete load rejected the files under 'rejected', each " +
+                "with a 'reason' that names the line where it is about one, and copied the others. A Failed load copied " +
+                "nothing, and its 'error' says why.",
         },
 
         // Changing
@@ -205,7 +248,7 @@ internal static class DirectoryAgentTools
                 [
                     ("id", Text($"The ID of the new data source, which is also the name of its table and cannot be changed later: up to {DataSource.MaxIdLength} lower-case letters, digits, and underscores, after a letter or an underscore. Name it for what the files hold, such as orders: SQL then reads source_orders.orders.")),
                     ("connectionId", Text("The ID of the connection to a directory the files are under, as directory_connection_list gives it.")),
-                    ("directory", Text("Where the files are from the connection's directory: the names of the directories on the way with a / between them, such as exports/2026, or empty text for the connection's directory itself.")),
+                    ("directory", Text("Where the files are from the connection's directory: the names of the directories on the way with a / between them, such as exports/2026, or empty text for the connection's directory itself. A part can be an environment variable, as exports/{env:stage}, and the source then reads the directory that comes to with the variable's value, now and whenever the value changes.")),
                     ("files", Thing(
                         "Which files of the directory the source reads, and how.",
                         [
@@ -229,6 +272,8 @@ internal static class DirectoryAgentTools
                                     "name",
                                     "dataKind"),
                                 "The columns of the files that the table is to have, in order. A column of the files that is left out is passed over.")),
+                            ArchiveFolder,
+                            RejectedFolder,
                         ],
                         "pattern",
                         "columns")),
@@ -246,7 +291,28 @@ internal static class DirectoryAgentTools
                 "when the load that copied it started: no column of the files can have either name. A directory can be " +
                 "read by several sources, one for each kind of file, and a file is read by one source: a pattern that " +
                 "takes a file another source reads is refused. Which files a source reads and how cannot be changed " +
-                "afterwards: it is dropped, with data_source_drop, and made again.",
+                "afterwards: it is dropped, with data_source_drop, and made again. Its folders can be, with " +
+                "file_source_folders_change.",
+        },
+
+        Changes(
+            "file_source_folders_change",
+            "PUT",
+            "/data-sources/{id}/folders",
+            "Gives a data source of files the folders its files are moved to, in place of those it had: an archive folder for files a load copied, and a rejected folder for files a load rejected. Both are given each time, and one that is left out is taken away.",
+            Takes([Id, ArchiveFolder, RejectedFolder], "id")) with
+        {
+            Details =
+                "A folder is a directory under the source's connection that is there already, is not the directory the " +
+                "files arrive in, and is not a directory any source reads: AbcDw makes no directory. A file is moved " +
+                "once the load that dealt with it is kept, under its own name with what became of it and when before its " +
+                "extension, such as orders_01.archived.20270102-060012.csv, so no file is ever written over. Its rows " +
+                "still name the file as it arrived. Beside a file in the rejected folder a note is written, named as the " +
+                "file is there with .problems.txt after it, which says everything that is wrong with the file, by line. The next load also moves the files earlier loads copied that are " +
+                "still where they arrived. A reload reads the files in the archive folder and those that arrived. A " +
+                "source with a folder leaves a file that was written in the last minute for the next load, since it " +
+                "may still be being written: file_source_files shows it as Arriving. Files that were moved before a " +
+                "folder is changed or taken away stay where they are.",
         },
 
         new(
@@ -262,9 +328,14 @@ internal static class DirectoryAgentTools
                 "It reads the files and changes what the source's table holds, and can take long. An incremental load " +
                 "copies the files that are new and those that changed since they were copied, in place of what the table " +
                 "held of them, and leaves the rows of files that are gone. A reload copies every file that is there, in " +
-                "place of everything the table held. A load is all or nothing: when one file cannot be read, or one row " +
-                "is refused, nothing is copied, 'status' is Failed, and 'error' names the file and the line. " +
-                "file_source_files says beforehand which files a load would copy.",
+                "place of what the table held. A file is copied whole or not at all: one that cannot be read, or holds a " +
+                "row that is refused, is rejected, and the others are copied. 'status' is then Incomplete and 'rejected' " +
+                "names each such file with the 'reason'. A rejected file changes nothing, under a reload too: the table " +
+                "keeps what it held of it, and the next load tries it again. Say which files were rejected and why. " +
+                "'status' is Failed, with 'error', when the load as a whole could not be done, and then nothing was copied. " +
+                "A load that did not fail and has an 'error' could not move a file to a folder: say so, with why. " +
+                "file_source_files says beforehand which files a load would copy, and file_source_check whether each " +
+                "of them would be copied, with everything that is wrong with one that would not.",
         },
     ];
 }

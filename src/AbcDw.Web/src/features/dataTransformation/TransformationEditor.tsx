@@ -28,6 +28,7 @@ import { ErrorNote, Loading } from '../../components/Feedback'
 import { FormatSqlButton } from '../../components/FormatSqlButton'
 import type { SqlEditorTable } from '../../components/SqlEditor'
 import { ChevronLeftIcon } from '../../components/icons'
+import { EnvironmentVariablesHint } from './EnvironmentVariablesHint'
 import { ColumnSizeFields } from '../referenceData/ColumnSizeFields'
 import { ValueCell } from '../referenceData/ValueField'
 import { sizeToSend, type SizeDraft } from '../referenceData/values'
@@ -357,6 +358,7 @@ function Editor({ existing }: { existing: Transformation | null }) {
           <div className="editor-actions">
             <FormatSqlButton sql={sql} engine={database.data?.engine} onFormatted={setSql} />
           </div>
+          <EnvironmentVariablesHint />
         </div>
 
         <h3>Incremental refresh</h3>

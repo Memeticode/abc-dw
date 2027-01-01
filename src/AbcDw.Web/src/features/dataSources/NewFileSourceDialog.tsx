@@ -83,6 +83,9 @@ export function NewFileSourceDialog({ connectionId, directory: startsIn, onClose
   const [typedPattern, setTypedPattern] = useState<string | null>(null)
   const [typedId, setTypedId] = useState<string | null>(null)
   const [description, setDescription] = useState('')
+  const [archive, setArchive] = useState('')
+  const [writtenDirectory, setWrittenDirectory] = useState('')
+  const [rejected, setRejected] = useState('')
   const [reading, setReading] = useState<FilePreviewRequest>({ delimiter: '', quote: '"', hasHeader: true })
   const [choices, setChoices] = useState<Record<string, ColumnChoice>>({})
   const [request, setRequest] = useState<NewFileSource | null>(null)
@@ -166,7 +169,8 @@ export function NewFileSourceDialog({ connectionId, directory: startsIn, onClose
     setRequest({
       id: id.trim(),
       connectionId: connection,
-      directory,
+      // The directory as the source is to keep it: the one that was looked into, or that one written with a variable.
+      directory: writtenDirectory.trim() === '' ? directory : writtenDirectory.trim(),
       description: commentToSend(description),
       files: {
         pattern: pattern.trim(),
@@ -179,6 +183,8 @@ export function NewFileSourceDialog({ connectionId, directory: startsIn, onClose
           isNullable: column.isNullable,
           ...(reading.hasHeader ? { header: column.column.header } : { position: column.column.position }),
         })),
+        ...(archive.trim() === '' ? {} : { archive: archive.trim() }),
+        ...(rejected.trim() === '' ? {} : { rejected: rejected.trim() }),
       },
     })
   }
@@ -541,6 +547,75 @@ export function NewFileSourceDialog({ connectionId, directory: startsIn, onClose
                       />
                     </div>
                   </div>
+
+                  <div className="field">
+                    <label htmlFor={`${formId}-written`}>
+                      <span>Directory, written with a variable</span>
+                      <span className="field-kind">Optional</span>
+                    </label>
+                    <input
+                      id={`${formId}-written`}
+                      type="text"
+                      className="mono"
+                      value={writtenDirectory}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={directory === '' ? '{env:stage}' : `${directory.split('/').slice(0, -1).concat('{env:stage}').join('/')}`}
+                      aria-describedby={`${formId}-written-hint`}
+                      onChange={(event) => setWrittenDirectory(event.target.value)}
+                    />
+                    <p className="field-hint" id={`${formId}-written-hint`}>
+                      Left empty, the source reads the directory chosen above. To have it follow an environment
+                      variable, write the directory here with the variable in place of a part, as{' '}
+                      <span className="mono">{'exports/{env:stage}'}</span>: the source then reads whichever directory
+                      that is with the variable's value, now and when the value changes. It has to come to a directory
+                      that is there now.
+                    </p>
+                  </div>
+
+                  <div className="field-row even">
+                    <div className="field">
+                      <label htmlFor={`${formId}-archive`}>
+                        <span>Archive folder</span>
+                        <span className="field-kind">Optional</span>
+                      </label>
+                      <input
+                        id={`${formId}-archive`}
+                        type="text"
+                        className="mono"
+                        value={archive}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={directory === '' ? 'archive' : `${directory}/archive`}
+                        aria-describedby={`${formId}-folders-hint`}
+                        onChange={(event) => setArchive(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`${formId}-rejected`}>
+                        <span>Rejected folder</span>
+                        <span className="field-kind">Optional</span>
+                      </label>
+                      <input
+                        id={`${formId}-rejected`}
+                        type="text"
+                        className="mono"
+                        value={rejected}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={directory === '' ? 'rejected' : `${directory}/rejected`}
+                        aria-describedby={`${formId}-folders-hint`}
+                        onChange={(event) => setRejected(event.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <p className="field-hint" id={`${formId}-folders-hint`}>
+                    Where a file is moved once a load has copied it, and where one is moved that a load rejected, with a
+                    note of what is wrong with it: each a
+                    directory under the connection's that is there already, written from the connection's directory,
+                    where a part can be an environment variable too.
+                    Left empty, files stay where they arrive. Both can be changed later.
+                  </p>
                 </>
               )}
             </>
@@ -580,7 +655,10 @@ export function NewFileSourceDialog({ connectionId, directory: startsIn, onClose
             <span className="mono">
               source_{request.id}.{request.id}
             </span>{' '}
-            over it. No rows are copied yet: the source is loaded from its own page. The files are left as they are.
+            over it. No rows are copied yet: the source is loaded from its own page.{' '}
+            {request.files.archive === undefined && request.files.rejected === undefined
+              ? 'The files are left as they are.'
+              : 'No file is moved until a load has dealt with it.'}
           </p>
         </ConfirmChangeDialog>
       )}

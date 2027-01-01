@@ -142,7 +142,24 @@ public sealed class AllowedDirectories
     /// The path is too long, starts or ends with a <c>/</c>, or has a part that is empty, is
     /// <c>.</c> or <c>..</c>, or holds a character a directory's name cannot have here.
     /// </exception>
-    public static void CheckRelative(string relative)
+    public static void CheckRelative(string relative) => CheckRelative(relative, relative);
+
+    /// <summary>
+    /// Checks the path of a directory as it is written, where a part of it can be an
+    /// environment variable, written <c>{env:name}</c>: each tag can be read, and what stands
+    /// around the tags keeps to <see cref="CheckRelative(string)"/>. What the path comes to
+    /// with the values in place is checked when it is used, since a value can change.
+    /// </summary>
+    /// <exception cref="ArgumentException">A tag cannot be read, or the path breaks a rule of <see cref="CheckRelative(string)"/>.</exception>
+    public static void CheckWritten(string written)
+    {
+        ArgumentNullException.ThrowIfNull(written);
+        _ = EnvironmentValues.NamesIn(written);
+        CheckRelative(EnvironmentValues.InPlaceOfTags(written, "v"), written);
+    }
+
+    /// <summary>Checks a path, and says what is wrong with it of the path as it was written.</summary>
+    private static void CheckRelative(string relative, string written)
     {
         ArgumentNullException.ThrowIfNull(relative);
         if (relative.Length == 0)
@@ -150,10 +167,10 @@ public sealed class AllowedDirectories
             return;
         }
 
-        if (relative.Length > MaxRelativeLength)
+        if (Math.Max(relative.Length, written.Length) > MaxRelativeLength)
         {
             throw new ArgumentException(
-                $"The directory '{relative}' has {relative.Length} characters. It can have at most {MaxRelativeLength}.");
+                $"The directory '{written}' has {Math.Max(relative.Length, written.Length)} characters. It can have at most {MaxRelativeLength}.");
         }
 
         foreach (var part in relative.Split('/'))
@@ -161,7 +178,7 @@ public sealed class AllowedDirectories
             if (part.Length == 0 || part is "." or ".." || part.Trim() != part || part.IndexOfAny(Forbidden) >= 0)
             {
                 throw new ArgumentException(
-                    $"'{relative}' cannot be the directory of a data source. It is written from its connection's " +
+                    $"'{written}' cannot be the directory of a data source. It is written from its connection's " +
                     "directory, as the names of the directories on the way with a / between them, such as " +
                     "exports/2026, and none of them is . or ..");
             }

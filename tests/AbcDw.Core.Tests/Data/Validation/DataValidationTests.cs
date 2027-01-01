@@ -183,6 +183,8 @@ public sealed class DataValidationTests
 
         public string ReadAs(SqlColumn column, SqlColumnReading? reading = null) => Quote(column.Name);
 
+        public string Literal(object value) => throw new NotSupportedException();
+
         public string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) => throw new NotSupportedException();
 
         public string LoadSql(SqlObjectName from, SqlTable into) => throw new NotSupportedException();
@@ -219,6 +221,6 @@ public sealed class DataValidationTests
         // The table is named as the engine quotes it, so that an ID that is a word of SQL does no harm.
         Assert.Equal("SELECT COUNT(*) AS row_count\nFROM \"warehouse\".\"order\"\nHAVING COUNT(*) = 0", hasRows.Sql);
         Assert.Equal("validation 1 of transformation 'order'", hasRows.Label);
-        Assert.Equal(new SqlObjectName("validation", "order__a0001"), DataValidationView.Of(hasRows).Name);
+        Assert.Equal(new SqlObjectName("validation", "order__a0001"), DataValidationView.NameOf(hasRows));
     }
 }

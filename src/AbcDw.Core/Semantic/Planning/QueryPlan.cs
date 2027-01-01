@@ -37,7 +37,11 @@ public sealed class QueryPlan
     /// <summary>
     /// The plan as text, the same every time for the same plan: for reading, and for setting
     /// one plan against another. It names relations and columns, so it is for those who may
-    /// know where data is kept. It holds no value of a parameter.
+    /// know where data is kept. It holds no value of a parameter, and none that an
+    /// expression states to compare or to calculate with, wherever the expression is written,
+    /// in the query, in what narrows it from outside, or in a definition: each is named by
+    /// its parameter. How many groups a rank puts the members in is said, since that is
+    /// what the rank is.
     /// </summary>
     public string ToText() => QueryPlanText.Write(this);
 }

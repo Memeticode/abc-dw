@@ -70,6 +70,40 @@ public sealed class FileSource
     /// <summary>The columns of the files that the table has, in the order its view has them. At least one is needed.</summary>
     public required IReadOnlyList<FileSourceColumn> Columns { get; init; }
 
+    /// <summary>Where the source's files are moved once a load has dealt with them. Nowhere unless it is said.</summary>
+    public FileSourceFolders Folders { get; init; } = FileSourceFolders.None;
+
+    /// <summary>
+    /// The name of the note that is written beside a file in the rejected folder, which says
+    /// what is wrong with it: the name the file has there, and <c>.problems.txt</c>.
+    /// </summary>
+    /// <param name="movedName">The name the file has in the rejected folder, as <see cref="MovedName"/> gives it.</param>
+    public static string NoteName(string movedName) => $"{movedName}.problems.txt";
+
+    /// <summary>
+    /// How long a file is left alone after it was last written, by a source that moves its
+    /// files: one that is still being written is not to be copied, and not to be moved away
+    /// from whoever is writing it.
+    /// </summary>
+    public static readonly TimeSpan SettleTime = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// The name a file is given as it is moved: its own, with a mark and the moment before
+    /// its extension, such as <c>orders_01.archived.20270102-060012.csv</c>, so that no two
+    /// files that are moved have one name, and the name says which load moved it.
+    /// </summary>
+    /// <param name="name">The file's name.</param>
+    /// <param name="mark">What became of it: <c>archived</c> or <c>rejected</c>.</param>
+    /// <param name="at">When the load that moves it started.</param>
+    /// <param name="copy">Which file of that name and moment it is, counted from 1, for the rare case that one is there already.</param>
+    public static string MovedName(string name, string mark, DateTimeOffset at, int copy = 1)
+    {
+        var dot = name.LastIndexOf('.');
+        var (stem, extension) = dot > 0 ? (name[..dot], name[dot..]) : (name, "");
+        var moment = at.UtcDateTime.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        return $"{stem}.{mark}.{moment}{(copy > 1 ? $"-{copy}" : "")}{extension}";
+    }
+
     /// <summary>The two columns the table of every such source has after those of its files.</summary>
     public static IReadOnlyList<SqlColumn> OwnColumns { get; } =
     [
@@ -118,6 +152,8 @@ public sealed class FileSource
     /// </exception>
     public void Check()
     {
+        ArgumentNullException.ThrowIfNull(Folders);
+
         DataSource.CheckId(SourceId);
         SourceDataset.CheckId(SourceId);
         var lower = $"data source '{SourceId}'";
@@ -316,6 +352,65 @@ public sealed record FilePreviewColumn(int Position, string? Header, string Name
 /// <param name="SourceId">The data source whose pattern takes the file, or null when none does.</param>
 public sealed record DirectoryFile(string Name, long Size, DateTimeOffset ModifiedAt, string? SourceId);
 
+/// <summary>
+/// Where the files of a data source of files are moved once a load has dealt with them: each
+/// a directory under the directory of the source's connection, written as
+/// <see cref="DataSource.Directory"/> is, or null for files that stay where they arrived.
+/// </summary>
+/// <param name="Archive">Where a file goes once a load has copied it.</param>
+/// <param name="Rejected">Where a file goes when a load rejected it for what it holds.</param>
+public sealed record FileSourceFolders(string? Archive = null, string? Rejected = null)
+{
+    /// <summary>No folders: every file stays where it arrived.</summary>
+    public static FileSourceFolders None { get; } = new();
+
+    /// <summary>Whether a load moves files at all.</summary>
+    public bool Any => Archive is not null || Rejected is not null;
+
+    /// <summary>Checks the folders against the directory the source's files arrive in.</summary>
+    /// <param name="arrivals">The directory the files arrive in, as <see cref="DataSource.Directory"/> has it.</param>
+    /// <exception cref="ArgumentException">
+    /// A folder is not written as a directory under a connection's is, is the directory the
+    /// files arrive in, or the two folders are one.
+    /// </exception>
+    public void Check(string arrivals)
+    {
+        ArgumentNullException.ThrowIfNull(arrivals);
+        foreach (var (folder, what) in new[] { (Archive, "archive"), (Rejected, "rejected") })
+        {
+            if (folder is null)
+            {
+                continue;
+            }
+
+            AllowedDirectories.CheckWritten(folder);
+            if (string.Equals(folder, arrivals, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    $"The {what} folder is the directory the files arrive in. A file is moved out of that directory, " +
+                    "so the folder is another one.");
+            }
+        }
+
+        if (Archive is not null && string.Equals(Archive, Rejected, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "The archive folder and the rejected folder are the same directory. They are two, so that a file that " +
+                "was copied is told from one that was not.");
+        }
+    }
+}
+
+/// <summary>
+/// Where a data source of files reads and moves its files as it is now: each path from the
+/// directory of its connection, with the value of each environment variable it names in place
+/// of the tag.
+/// </summary>
+/// <param name="Directory">The directory its files arrive in.</param>
+/// <param name="Archive">Its archive folder, or null when it has none.</param>
+/// <param name="Rejected">Its rejected folder, or null when it has none.</param>
+public sealed record FileSourcePlaces(string Directory, string? Archive, string? Rejected);
+
 /// <summary>What a file is to the dataset whose pattern takes it.</summary>
 public enum DatasetFileState
 {
@@ -330,6 +425,12 @@ public enum DatasetFileState
 
     /// <summary>The file was copied, and is no longer in the directory. Its rows are in the dataset until a reload.</summary>
     Gone,
+
+    /// <summary>
+    /// The file is in the directory and was written within <see cref="FileSource.SettleTime"/>,
+    /// so it may still be being written. A source that moves its files leaves it for the next load.
+    /// </summary>
+    Arriving,
 }
 
 /// <summary>A file of a dataset: one in the directory that its pattern takes, or one a load copied.</summary>
@@ -341,7 +442,49 @@ public enum DatasetFileState
 /// <param name="LoadedAt">When the load that copied it started, or null when none has.</param>
 /// <param name="Load">The number of the load that copied it, or null when none has.</param>
 public sealed record DatasetFile(
-    string Name, DatasetFileState State, long Size, DateTimeOffset ModifiedAt, long? Rows, DateTimeOffset? LoadedAt, int? Load);
+    string Name, DatasetFileState State, long Size, DateTimeOffset ModifiedAt, long? Rows, DateTimeOffset? LoadedAt, int? Load)
+{
+    /// <summary>
+    /// The latest load that rejected the file as it is now, with why, or null when none has:
+    /// the file has been written since, was copied since, or was never rejected.
+    /// </summary>
+    public DatasetFileRejection? Rejection { get; init; }
+
+    /// <summary>
+    /// Where the file is now, when a load moved it to the source's archive folder: the folder
+    /// and the name it has there, from the directory of the source's connection, with a
+    /// <c>/</c> between the parts. Null for a file that is where it arrived.
+    /// </summary>
+    public string? ArchivedAs { get; init; }
+}
+
+/// <summary>That a load rejected a file: it copied nothing of it, and left what the dataset held of it.</summary>
+/// <param name="Load">The number of the load.</param>
+/// <param name="Reason">Why, with the line where it is about one.</param>
+public sealed record DatasetFileRejection(int Load, string Reason);
+
+/// <summary>A file that a load rejected, as it was then.</summary>
+/// <param name="Name">The file's name.</param>
+/// <param name="Size">How many bytes it held.</param>
+/// <param name="ModifiedAt">When it had last been written.</param>
+/// <param name="Reason">Why it was rejected: the first thing that was wrong with it, with the line where it is about one.</param>
+public sealed record RejectedFile(string Name, long Size, DateTimeOffset ModifiedAt, string Reason);
+
+/// <summary>Something that is wrong with a file, which keeps a load from copying it.</summary>
+/// <param name="Line">The line of the file it is on, counted from 1, or null when it is about the file as a whole.</param>
+/// <param name="Message">What is wrong. One about the file as a whole names the file.</param>
+public sealed record FileProblem(int? Line, string Message);
+
+/// <summary>What reading a file whole, without loading it, came to.</summary>
+/// <param name="File">The file, as it was when it was checked.</param>
+/// <param name="Rows">How many rows of it read as rows of the dataset.</param>
+/// <param name="ProblemCount">How many things are wrong with it. Zero says a load would copy it.</param>
+/// <param name="Problems">What is wrong with it, in the order of its lines: the first <see cref="MaxProblemsKept"/> when there are more.</param>
+public sealed record FileCheck(DatasetFile File, long Rows, long ProblemCount, IReadOnlyList<FileProblem> Problems)
+{
+    /// <summary>The most problems that are kept of one file. The others are counted.</summary>
+    public const int MaxProblemsKept = 100;
+}
 
 /// <summary>What a load copies.</summary>
 public enum DatasetLoadType
@@ -364,6 +507,12 @@ public enum DatasetLoadStatus
 {
     /// <summary>Everything it was to copy was copied.</summary>
     Succeeded,
+
+    /// <summary>
+    /// One file or more was rejected, and the others were copied. A rejected file changed
+    /// nothing: the dataset holds of it what it held before.
+    /// </summary>
+    Incomplete,
 
     /// <summary>Something was refused or could not be read, and the dataset holds what it held before.</summary>
     Failed,
@@ -400,6 +549,9 @@ public sealed record DatasetLoad(
     string? StartedBy,
     string? Comment)
 {
-    /// <summary>The longest reason that is kept of why a load failed.</summary>
+    /// <summary>The longest reason that is kept of why a load failed, or of why it rejected a file.</summary>
     public const int MaxErrorLength = 2000;
+
+    /// <summary>The files the load rejected, by name in order. Empty when it rejected none.</summary>
+    public IReadOnlyList<RejectedFile> Rejected { get; init; } = [];
 }

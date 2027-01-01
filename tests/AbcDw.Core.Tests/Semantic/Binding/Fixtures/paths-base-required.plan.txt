@@ -1,0 +1,254 @@
+node customers: a row for each member, at $.root
+  reads entity 'customer' from sales.customer as t0 (customer_no)
+    key: id = t0.customer_no Integer
+    works out for each row, from the members it leads to through orders, as r1
+      narrowed along path filter widget, which is followed through orders > lines
+      reads entity 'order' from sales.sale as r1 (customer_ref, header_net, sale_no, state)
+        key: id = r1.sale_no Integer
+        works out for each row, from the members it leads to through lines, as r1r1
+          narrowed along path filter widget, which is followed through orders > lines
+          reads entity 'line' from sales.sale_item as r1r1 (item_no, net, product_ref, sale_ref)
+            key: id = r1r1.item_no Integer
+            joins entity 'product' by way of product from sales.product as r1r1j1, where r1r1.product_ref = r1r1j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            leads back to the row by order: r1r1.sale_ref is r1.sale_no
+            meets path filter widget: equals(r1r1j1.code, :c0)
+          gives
+            count() Integer, which an expression makes of entities of population 'lines': zero for a row that leads to no member
+            sum(r1r1.net) Number, which an expression makes of entities of population 'lines': nothing for a row that leads to no member, or to none that has a value
+      counts each entity once when
+        sales.sale has one row for each (sale_no) and none empty: the database holds it to one row for each
+      members
+        leads back to the row by customer: r1.customer_ref is t0.customer_no
+        leads to at least one member through lines, as the path filters leave them: greater-than(count() of r1r1, :c1)
+      gives
+        count() Integer, which an expression makes of entities of population 'orders': zero for a row that leads to no member
+        sum(sum(r1r1.net) of r1r1) Number, which is attribute 'total-revenue' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        sum(r1.header_net) Number, which an expression makes of entities of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        count() where equals(r1.state, :c3) Integer, which an expression makes of entities of population 'orders': zero for a row that leads to no member
+        sum(sum(r1r1.net) of r1r1) where equals(r1.state, :c4) Number, which is attribute 'total-revenue' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+        count() where greater-than(count() of r1r1, :c5) Integer, which an expression makes of entities of population 'orders': zero for a row that leads to no member
+        sum(sum(r1r1.net) of r1r1) where greater-than(count() of r1r1, :c6) Number, which is attribute 'total-revenue' of population 'orders': nothing for a row that leads to no member, or to none that has a value
+  counts each entity once when
+    sales.customer has one row for each (customer_no) and none empty: the database holds it to one row for each
+  members
+    starts from every row of the source
+    leads to at least one member through orders, as the path filters leave them: greater-than(count() of r1, :c2)
+  a row is told by
+    id = t0.customer_no, Integer, as :customers.id below, shown as id
+  outputs
+    id: Integer = t0.customer_no
+    order-count: Integer = count() of r1
+    revenue: Number, may be empty = sum(sum(r1r1.net) of r1r1) of r1
+    header-revenue: Number, may be empty = sum(r1.header_net) of r1
+    open-count: Integer = count() where equals(r1.state, :c3) of r1
+    open-revenue: Number, may be empty = sum(sum(r1r1.net) of r1r1) where equals(r1.state, :c4) of r1
+    large-count: Integer = count() where greater-than(count() of r1r1, :c5) of r1
+    large-revenue: Number, may be empty = sum(sum(r1r1.net) of r1r1) where greater-than(count() of r1r1, :c6) of r1
+    inline-open-revenue: Number, may be empty = sum(sum(r1r1.net) of r1r1) where equals(r1.state, :c4) of r1
+  ordered by
+    id ascending, nothing last, to keep one order
+  is read within
+    no row: it is the root
+  each row opens, through orders, into
+    node orders: a row for each member, at $.root.children[0].node
+      reads entity 'order' from sales.sale as t0 (customer_ref, sale_no)
+        key: id = t0.sale_no Integer
+        works out for each row, from the members it leads to through lines, as r1
+          narrowed along path filter widget, which is followed through orders > lines
+          reads entity 'line' from sales.sale_item as r1 (item_no, net, product_ref, sale_ref)
+            key: id = r1.item_no Integer
+            joins entity 'product' by way of product from sales.product as r1j1, where r1.product_ref = r1j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            leads back to the row by order: r1.sale_ref is t0.sale_no
+            meets path filter widget: equals(r1j1.code, :c7)
+          gives
+            count() Integer, which an expression makes of entities of population 'lines': zero for a row that leads to no member
+            sum(r1.net) Number, which an expression makes of entities of population 'lines': nothing for a row that leads to no member, or to none that has a value
+      counts each entity once when
+        sales.sale has one row for each (sale_no) and none empty: the database holds it to one row for each
+      members
+        starts from what the row of customers leads to through orders: t0.customer_ref is :customers.id
+        leads to at least one member through lines, as the path filters leave them: greater-than(count() of r1, :c8)
+      a row is told by
+        id = t0.sale_no, Integer, as :orders.id below, shown as id
+      outputs
+        id: Integer = t0.sale_no
+        line-count: Integer = count() of r1
+        revenue: Number, may be empty = sum(r1.net) of r1
+      ordered by
+        id ascending, nothing last, to keep one order
+      is read within
+        a row of customers: :customers.id Integer
+      each row opens, through lines, into
+        node lines: a row for each member, at $.root.children[0].node.children[0].node
+          reads entity 'line' from sales.sale_item as t0 (item_no, net, product_ref, sale_ref)
+            key: id = t0.item_no Integer
+            joins entity 'product' by way of product from sales.product as j1, where t0.product_ref = j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            starts from what the row of orders leads to through lines: t0.sale_ref is :orders.id
+            meets path filter widget: equals(j1.code, :c9)
+          a row is told by
+            id = t0.item_no, Integer, as :lines.id below, shown as id
+          outputs
+            id: Integer = t0.item_no
+            product: entity 'product' by Text, may be empty = t0.product_ref
+            amount: Number, may be empty = t0.net
+          ordered by
+            id ascending, nothing last, to keep one order
+          is read within
+            a row of customers: :customers.id Integer
+            a row of orders: :orders.id Integer
+  each row opens, through open-orders, into
+    node open-orders: a row for each member, at $.root.children[1].node
+      reads entity 'order' from sales.sale as t0 (customer_ref, sale_no, state)
+        key: id = t0.sale_no Integer
+        works out for each row, from the members it leads to through lines, as r1
+          narrowed along path filter widget, which is followed through orders > lines
+          reads entity 'line' from sales.sale_item as r1 (item_no, net, product_ref, sale_ref)
+            key: id = r1.item_no Integer
+            joins entity 'product' by way of product from sales.product as r1j1, where r1.product_ref = r1j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            leads back to the row by order: r1.sale_ref is t0.sale_no
+            meets path filter widget: equals(r1j1.code, :c11)
+          gives
+            count() Integer, which an expression makes of entities of population 'lines': zero for a row that leads to no member
+            sum(r1.net) Number, which an expression makes of entities of population 'lines': nothing for a row that leads to no member, or to none that has a value
+      counts each entity once when
+        sales.sale has one row for each (sale_no) and none empty: the database holds it to one row for each
+      members
+        starts from what the row of customers leads to through open-orders: t0.customer_ref is :customers.id
+        is taken by field 'open-orders' of population 'orders': equals(t0.state, :c10)
+        leads to at least one member through lines, as the path filters leave them: greater-than(count() of r1, :c12)
+      a row is told by
+        id = t0.sale_no, Integer, as :open-orders.id below, shown as id
+      outputs
+        id: Integer = t0.sale_no
+        line-count: Integer = count() of r1
+        revenue: Number, may be empty = sum(r1.net) of r1
+      ordered by
+        id ascending, nothing last, to keep one order
+      is read within
+        a row of customers: :customers.id Integer
+      each row opens, through lines, into
+        node open-lines: a row for each member, at $.root.children[1].node.children[0].node
+          reads entity 'line' from sales.sale_item as t0 (item_no, net, product_ref, sale_ref)
+            key: id = t0.item_no Integer
+            joins entity 'product' by way of product from sales.product as j1, where t0.product_ref = j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            starts from what the row of open-orders leads to through lines: t0.sale_ref is :open-orders.id
+            meets path filter widget: equals(j1.code, :c13)
+          a row is told by
+            id = t0.item_no, Integer, as :open-lines.id below, shown as id
+          outputs
+            id: Integer = t0.item_no
+            product: entity 'product' by Text, may be empty = t0.product_ref
+            amount: Number, may be empty = t0.net
+          ordered by
+            id ascending, nothing last, to keep one order
+          is read within
+            a row of customers: :customers.id Integer
+            a row of open-orders: :open-orders.id Integer
+  each row opens, through large-orders, into
+    node large-orders: a row for each member, at $.root.children[2].node
+      reads entity 'order' from sales.sale as t0 (customer_ref, sale_no)
+        key: id = t0.sale_no Integer
+        works out for each row, from the members it leads to through lines, as r1
+          narrowed along path filter widget, which is followed through orders > lines
+          reads entity 'line' from sales.sale_item as r1 (item_no, net, product_ref, sale_ref)
+            key: id = r1.item_no Integer
+            joins entity 'product' by way of product from sales.product as r1j1, where r1.product_ref = r1j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            leads back to the row by order: r1.sale_ref is t0.sale_no
+            meets path filter widget: equals(r1j1.code, :c14)
+          gives
+            count() Integer, which an expression makes of entities of population 'lines': zero for a row that leads to no member
+            sum(r1.net) Number, which an expression makes of entities of population 'lines': nothing for a row that leads to no member, or to none that has a value
+      counts each entity once when
+        sales.sale has one row for each (sale_no) and none empty: the database holds it to one row for each
+      members
+        starts from what the row of customers leads to through large-orders: t0.customer_ref is :customers.id
+        is taken by field 'large-orders' of entity 'customer': greater-than(count() of r1, :c15)
+        leads to at least one member through lines, as the path filters leave them: greater-than(count() of r1, :c16)
+      a row is told by
+        id = t0.sale_no, Integer, as :large-orders.id below, shown as id
+      outputs
+        id: Integer = t0.sale_no
+        line-count: Integer = count() of r1
+        revenue: Number, may be empty = sum(r1.net) of r1
+      ordered by
+        id ascending, nothing last, to keep one order
+      is read within
+        a row of customers: :customers.id Integer
+      each row opens, through lines, into
+        node large-lines: a row for each member, at $.root.children[2].node.children[0].node
+          reads entity 'line' from sales.sale_item as t0 (item_no, net, product_ref, sale_ref)
+            key: id = t0.item_no Integer
+            joins entity 'product' by way of product from sales.product as j1, where t0.product_ref = j1.code; a row with none keeps its place (code)
+          counts each entity once when
+            sales.sale_item has one row for each (item_no) and none empty: the database holds it to one row for each
+            sales.product has one row for each (code) and none empty: the database holds it to one row for each
+          members
+            starts from what the row of large-orders leads to through lines: t0.sale_ref is :large-orders.id
+            meets path filter widget: equals(j1.code, :c17)
+          a row is told by
+            id = t0.item_no, Integer, as :large-lines.id below, shown as id
+          outputs
+            id: Integer = t0.item_no
+            product: entity 'product' by Text, may be empty = t0.product_ref
+            amount: Number, may be empty = t0.net
+          ordered by
+            id ascending, nothing last, to keep one order
+          is read within
+            a row of customers: :customers.id Integer
+            a row of large-orders: :large-orders.id Integer
+made from
+  mapping customers: 6cddf8b90d30c704
+  mapping lines: 0ca760bf02d15d5c
+  mapping orders: f7b5e73d12a42d30
+  mapping products: b800c11d5a6f8782
+  population customers: b22c060c2c0eb808
+  population lines: c08fa2b941d5aefd
+  population orders: 325c3c50f849442d
+  population products: 46b7598b00638254
+  relation sales.customer: customer_no Int32
+  relation sales.product: code String
+  relation sales.sale: customer_ref Int32, header_net Decimal, sale_no Int32, state String
+  relation sales.sale_item: item_no Int32, net Decimal, product_ref String, sale_ref Int32
+parameters of stated values
+  :c0 Text
+  :c1 Integer
+  :c2 Integer
+  :c3 Text
+  :c4 Text
+  :c5 Integer
+  :c6 Integer
+  :c7 Text
+  :c8 Integer
+  :c9 Text
+  :c10 Text
+  :c11 Text
+  :c12 Integer
+  :c13 Text
+  :c14 Text
+  :c15 Integer
+  :c16 Integer
+  :c17 Text

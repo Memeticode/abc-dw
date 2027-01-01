@@ -42,7 +42,8 @@ internal static class ValidationAgentTools
         "table of its transformation, and may read datasets, references, and the tables of other transformations " +
         "beside it, each named with its schema as transformation_readable gives it. At the level Row it returns the " +
         "merge key columns of the table, under their names, with whatever else is to be shown of a row that fails. At " +
-        "the level Aggregate it returns what it likes, such as a count that is too low.";
+        "the level Aggregate it returns what it likes, such as a count that is too low. " +
+        TransformationAgentTools.VariablesNote;
 
     // What the tools take, piece by piece.
 

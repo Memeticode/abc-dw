@@ -74,8 +74,11 @@ public sealed class AbcDwDatabase
     [
         .. DataSourceRegistry.Tables,
         .. FileSourceRegistry.Tables,
+        .. FileSourceRegistry.RejectionTables,
+        .. FileSourceRegistry.FolderTables,
         .. DataTransformationRegistry.Tables,
         .. DataRefreshRegistry.Tables,
+        .. DataRefreshRegistry.VariableTables,
         .. DataRefreshScheduleRegistry.Tables,
         .. DataTransformationTagRegistry.Tables,
         .. DataValidationRegistry.Tables,
@@ -336,7 +339,15 @@ public sealed class AbcDwDatabase
     }
 
     /// <summary>Checks that the database has tables that setting it up creates.</summary>
-    /// <exception cref="DatabaseNotSetUpException">One of the tables is missing.</exception>
+    /// <remarks>
+    /// Each table is asked after by its name, one question for each. Listing the tables of a
+    /// schema in one question would be fewer, and was tried: on SQL Server such a list waits
+    /// for every table another transaction is in the middle of making or changing, anywhere
+    /// in the database, so everything that begins with this check waited for as long as a
+    /// change to any table's definition was still open. A question about one table waits for
+    /// that table alone.
+    /// </remarks>
+    /// <exception cref="DatabaseNotSetUpException">One of the tables is missing. The first of them, in the order given, is named.</exception>
     public static async Task RequireTablesAsync(
         ISqlDbController sql,
         IEnumerable<SqlObjectName> tables,

@@ -1882,13 +1882,123 @@ public sealed class QueryBindingTests
         var total = Assert.IsType<PlannedRelatedValue>(Output(customers, "total").Value).Measure;
         Assert.Same(total, Assert.IsType<PlannedRelatedValue>(Assert.IsType<PlannedFunction>(Output(customers, "mean").Value).Arguments[0]).Measure);
 
-        // The plan says what the orders give, and which attribute each piece is of.
+        // The plan says what the orders give, and which attribute each piece is of. What a piece takes some of the
+        // orders by is said as it is found in the data, with a parameter where the condition states a value.
         var text = plan.ToText();
         Assert.Contains("        sum(r1.net) Number, which is attribute 'total-amount' of population 'orders': nothing for a row that leads to no member, or to none that has a value\n", text);
-        Assert.Contains(
-            "        maximum(r1.net) where equals(status, \"open\") Number, a piece of attribute 'spread' of population 'orders': nothing for a " +
-            "row that leads to no member, or to none that has a value\n          of the members where equals(status, \"open\"): equals(r1.state_code, :c",
+        Assert.Matches(
+            @"\n        maximum\(r1\.net\) where equals\(r1\.state_code, :c\d+\) Number, a piece of attribute 'spread' of population 'orders': " +
+            @"nothing for a row that leads to no member, or to none that has a value\n",
             text);
+        Assert.DoesNotContain("\"open\"", text);
+    }
+
+    [Fact]
+    public void NoTextOfAPlanHoldsAValueAnExpressionStatesWhereverItIsWritten()
+    {
+        static Expression Read(string text) => ExpressionText.Read(text);
+
+        // A value is stated in each place an expression can be written: a field that leads to many by an expression,
+        // a field of an entity that takes some of what it leads to, a subset, what a population says of its
+        // members, a calculation, and a segment.
+        var spending = QueryFixtures.SpendingModel(
+            ofCustomer:
+            [
+                new() { Id = "picked-count", Kind = ValueKind.Integer, Expression = Read("picked-orders.count()") },
+                new() { Id = "at-once", Kind = ValueKind.Number, Expression = Read("orders.where(equals(status, \"kept-out-inline\")).sum(amount)") },
+                new() { Id = "of-some", Kind = ValueKind.Integer, Expression = Read("orders.some-orders.order-count") },
+            ],
+            ofOrder: [new() { Id = "scaled", Kind = ValueKind.Number, Expression = Read("multiply(amount, 4321.5)") }],
+            ofAllOrders:
+            [
+                new() { Id = "some-total", Kind = ValueKind.Number, Expression = Read("members().where(equals(status, \"kept-out-attribute\")).sum(scaled)") },
+            ]);
+        var (customers, orders) = (spending.Populations[0], spending.Populations[1]);
+        var model = new SemanticModel
+        {
+            Populations =
+            [
+                customers with
+                {
+                    EntityPopulationFields =
+                    [
+                        .. customers.EntityPopulationFields,
+                        new() { Id = "picked-orders", Target = "orders", Expression = Read("orders.where(equals(status, \"kept-out-field\"))") },
+                    ],
+                },
+                orders with
+                {
+                    PopulationSubsetFields = [new() { Id = "some-orders", Target = "orders", Expression = Read("members().where(equals(placed-on, 2026-07-19))") }],
+                    PopulationSegmentFields =
+                    [
+                        .. orders.PopulationSegmentFields,
+                        new() { Id = "is-big", Kind = ValueKind.Boolean, Expression = Read("greater-than(amount, 87654321)") },
+                    ],
+                },
+            ],
+        };
+        model.Check();
+
+        // And in each place a query and what narrows it from outside can write one: a restriction, a filter of the
+        // context, the filter of a node, and that of a measure.
+        var context = new QueryContext
+        {
+            Restrictions = [new("required", "customer", Read("not-equals(name, \"kept-out-restriction\")"))],
+            Filters = [new("set", "customer", Read("not-equals(name, \"kept-out-filter\")"))],
+        };
+        var plan = Spending(
+            """
+            {
+              "root": {
+                "id": "customers", "kind": "members", "source": { "population": "customers" },
+                "filter": "not-equals(name, \"kept-out-root\")",
+                "fields": [
+                  { "id": "name", "path": "name" }, { "id": "picked", "path": "picked-count" },
+                  { "id": "at-once", "path": "at-once" }, { "id": "of-some", "path": "of-some" }
+                ],
+                "children": [{
+                  "scope": "related", "through": "picked-orders",
+                  "node": {
+                    "id": "orders", "kind": "aggregate", "source": { "population": "orders" },
+                    "filter": "not-equals(status, \"kept-out-node\")",
+                    "segments": [{ "id": "big", "segment": "is-big" }],
+                    "attributes": [{ "id": "total", "attribute": "some-total" }],
+                    "calculations": [{
+                      "id": "counted",
+                      "measure": { "attribute": "order-count", "scope": "current", "filter": "not-equals(status, \"kept-out-measure\")" }
+                    }],
+                    "subsets": [{ "id": "held", "subset": "some-orders" }]
+                  }
+                }]
+              }
+            }
+            """,
+            model,
+            context);
+
+        // Every one of them is a value the plan sends as a parameter.
+        string[] stated =
+        [
+            "kept-out-inline", "kept-out-attribute", "kept-out-field", "kept-out-restriction", "kept-out-filter", "kept-out-root",
+            "kept-out-node", "kept-out-measure", "4321.5", "87654321", "2026-07-19",
+        ];
+        Assert.All(stated, value => Assert.Contains(plan.Constants, constant => constant.Text == value));
+
+        // No text of the plan holds one: each condition is written with the parameter that holds its value, also
+        // where the plan tells conditions apart by how they were written.
+        var text = plan.ToText();
+        Assert.All(stated, value => Assert.DoesNotContain(value, text));
+        Assert.DoesNotContain("kept-out", text);
+        Assert.Contains(
+            plan.Root.Source.Related.SelectMany(related => related.Measures),
+            measure => measure.Said.Contains("kept-out-field", StringComparison.Ordinal));
+        Assert.Contains(Child(plan.Root, "orders").Members.Predicates, predicate => predicate.Reference.Contains("kept-out-field", StringComparison.Ordinal));
+
+        // The conditions are all there, each with a parameter where its value was.
+        Assert.Matches(@"picked: Integer(, may be empty)? = count\(\) where equals\(r1\.state_code, :c\d+\) of r1\n", text);
+        Assert.Matches(@"\n\s+is taken by an expression: equals\(t0\.state_code, :c\d+\)\n", text);
+        Assert.Matches(@"\n\s+meets restriction required: not-equals\(t0\.title, :c\d+\)\n", text);
+        Assert.Matches(@"\n\s+meets the filter of the measure: not-equals\(t0\.state_code, :c\d+\)\n", text);
     }
 
     [Fact]

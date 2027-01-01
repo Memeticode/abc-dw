@@ -134,6 +134,18 @@ public static class QueryErrorCode
     /// <summary>Two things in the context have the same ID.</summary>
     public const string DuplicateContextId = "DuplicateContextId";
 
-    /// <summary>Something in the context is about another entity than the root of the query.</summary>
+    /// <summary>A restriction or a filter of the context is about another entity than the root of the query. What is about another entity says the way to it, as a path filter.</summary>
     public const string IncompatibleContext = "IncompatibleContext";
+
+    /// <summary>A path filter of the context names no field to follow.</summary>
+    public const string EmptyPath = "EmptyPath";
+
+    /// <summary>A step of a path filter names no field of the entity it is followed from.</summary>
+    public const string UnknownPathStep = "UnknownPathStep";
+
+    /// <summary>A step of a path filter names a field that leads to no collection: a value, or a field that leads to one entity.</summary>
+    public const string PathStepNotCollection = "PathStepNotCollection";
+
+    /// <summary>The condition of a path filter reads another collection than the one its path ends at.</summary>
+    public const string PathConditionAcrossCollection = "PathConditionAcrossCollection";
 }

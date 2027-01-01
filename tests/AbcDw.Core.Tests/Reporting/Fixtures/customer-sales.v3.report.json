@@ -1,0 +1,659 @@
+{
+  "schemaVersion": 3,
+  "id": "customer-sales",
+  "title": "Customer sales",
+  "parameters": [
+    {
+      "id": "product",
+      "kind": "selection",
+      "label": "Product",
+      "population": "products",
+      "bindings": [
+        {
+          "query": "sales",
+          "path": "orders.lines.product",
+          "requireMatch": true
+        },
+        {
+          "query": "comparison",
+          "path": "open-orders.lines.product",
+          "requireMatch": false
+        }
+      ]
+    },
+    {
+      "id": "period",
+      "kind": "dateRange",
+      "label": "Order date",
+      "bindings": [
+        {
+          "query": "sales",
+          "path": "orders.placed-on",
+          "requireMatch": true
+        }
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "sales",
+      "query": {
+        "root": {
+          "id": "customers",
+          "kind": "members",
+          "source": {
+            "population": "customers"
+          },
+          "fields": [
+            {
+              "id": "id",
+              "path": "id"
+            },
+            {
+              "id": "order-count",
+              "path": "order-count"
+            },
+            {
+              "id": "revenue",
+              "path": "revenue"
+            },
+            {
+              "id": "header-revenue",
+              "path": "header-revenue"
+            },
+            {
+              "id": "open-count",
+              "path": "open-count"
+            },
+            {
+              "id": "open-revenue",
+              "path": "open-revenue"
+            },
+            {
+              "id": "large-count",
+              "path": "large-count"
+            },
+            {
+              "id": "large-revenue",
+              "path": "large-revenue"
+            },
+            {
+              "id": "inline-open-revenue",
+              "path": "inline-open-revenue"
+            }
+          ],
+          "children": [
+            {
+              "scope": "related",
+              "through": "orders",
+              "node": {
+                "id": "orders",
+                "kind": "members",
+                "source": {
+                  "population": "orders"
+                },
+                "fields": [
+                  {
+                    "id": "id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "line-count",
+                    "path": "line-count"
+                  },
+                  {
+                    "id": "revenue",
+                    "path": "revenue"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "lines",
+                    "node": {
+                      "id": "lines",
+                      "kind": "members",
+                      "source": {
+                        "population": "lines"
+                      },
+                      "fields": [
+                        {
+                          "id": "id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "product",
+                          "path": "product"
+                        },
+                        {
+                          "id": "amount",
+                          "path": "amount"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "scope": "related",
+              "through": "open-orders",
+              "node": {
+                "id": "open-orders",
+                "kind": "members",
+                "source": {
+                  "population": "orders"
+                },
+                "fields": [
+                  {
+                    "id": "id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "line-count",
+                    "path": "line-count"
+                  },
+                  {
+                    "id": "revenue",
+                    "path": "revenue"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "lines",
+                    "node": {
+                      "id": "open-lines",
+                      "kind": "members",
+                      "source": {
+                        "population": "lines"
+                      },
+                      "fields": [
+                        {
+                          "id": "id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "product",
+                          "path": "product"
+                        },
+                        {
+                          "id": "amount",
+                          "path": "amount"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "scope": "related",
+              "through": "large-orders",
+              "node": {
+                "id": "large-orders",
+                "kind": "members",
+                "source": {
+                  "population": "orders"
+                },
+                "fields": [
+                  {
+                    "id": "id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "line-count",
+                    "path": "line-count"
+                  },
+                  {
+                    "id": "revenue",
+                    "path": "revenue"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "lines",
+                    "node": {
+                      "id": "large-lines",
+                      "kind": "members",
+                      "source": {
+                        "population": "lines"
+                      },
+                      "fields": [
+                        {
+                          "id": "id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "product",
+                          "path": "product"
+                        },
+                        {
+                          "id": "amount",
+                          "path": "amount"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "comparison",
+      "query": {
+        "root": {
+          "id": "customers",
+          "kind": "members",
+          "source": {
+            "population": "customers"
+          },
+          "fields": [
+            {
+              "id": "id",
+              "path": "id"
+            },
+            {
+              "id": "order-count",
+              "path": "order-count"
+            },
+            {
+              "id": "revenue",
+              "path": "revenue"
+            },
+            {
+              "id": "header-revenue",
+              "path": "header-revenue"
+            },
+            {
+              "id": "open-count",
+              "path": "open-count"
+            },
+            {
+              "id": "open-revenue",
+              "path": "open-revenue"
+            },
+            {
+              "id": "large-count",
+              "path": "large-count"
+            },
+            {
+              "id": "large-revenue",
+              "path": "large-revenue"
+            },
+            {
+              "id": "inline-open-revenue",
+              "path": "inline-open-revenue"
+            }
+          ],
+          "children": [
+            {
+              "scope": "related",
+              "through": "orders",
+              "node": {
+                "id": "orders",
+                "kind": "members",
+                "source": {
+                  "population": "orders"
+                },
+                "fields": [
+                  {
+                    "id": "id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "line-count",
+                    "path": "line-count"
+                  },
+                  {
+                    "id": "revenue",
+                    "path": "revenue"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "lines",
+                    "node": {
+                      "id": "lines",
+                      "kind": "members",
+                      "source": {
+                        "population": "lines"
+                      },
+                      "fields": [
+                        {
+                          "id": "id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "product",
+                          "path": "product"
+                        },
+                        {
+                          "id": "amount",
+                          "path": "amount"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "scope": "related",
+              "through": "open-orders",
+              "node": {
+                "id": "open-orders",
+                "kind": "members",
+                "source": {
+                  "population": "orders"
+                },
+                "fields": [
+                  {
+                    "id": "id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "line-count",
+                    "path": "line-count"
+                  },
+                  {
+                    "id": "revenue",
+                    "path": "revenue"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "lines",
+                    "node": {
+                      "id": "open-lines",
+                      "kind": "members",
+                      "source": {
+                        "population": "lines"
+                      },
+                      "fields": [
+                        {
+                          "id": "id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "product",
+                          "path": "product"
+                        },
+                        {
+                          "id": "amount",
+                          "path": "amount"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "scope": "related",
+              "through": "large-orders",
+              "node": {
+                "id": "large-orders",
+                "kind": "members",
+                "source": {
+                  "population": "orders"
+                },
+                "fields": [
+                  {
+                    "id": "id",
+                    "path": "id"
+                  },
+                  {
+                    "id": "line-count",
+                    "path": "line-count"
+                  },
+                  {
+                    "id": "revenue",
+                    "path": "revenue"
+                  }
+                ],
+                "children": [
+                  {
+                    "scope": "related",
+                    "through": "lines",
+                    "node": {
+                      "id": "large-lines",
+                      "kind": "members",
+                      "source": {
+                        "population": "lines"
+                      },
+                      "fields": [
+                        {
+                          "id": "id",
+                          "path": "id"
+                        },
+                        {
+                          "id": "product",
+                          "path": "product"
+                        },
+                        {
+                          "id": "amount",
+                          "path": "amount"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "totals",
+      "query": {
+        "root": {
+          "id": "all",
+          "kind": "aggregate",
+          "source": {
+            "population": "customers"
+          },
+          "attributes": [
+            {
+              "id": "customer-count",
+              "attribute": "customer-count"
+            },
+            {
+              "id": "total-revenue",
+              "attribute": "total-revenue"
+            },
+            {
+              "id": "total-header-revenue",
+              "attribute": "total-header-revenue"
+            },
+            {
+              "id": "total-open-revenue",
+              "attribute": "total-open-revenue"
+            },
+            {
+              "id": "total-large-revenue",
+              "attribute": "total-large-revenue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "orders",
+      "query": {
+        "root": {
+          "id": "orders",
+          "kind": "members",
+          "source": {
+            "population": "orders"
+          },
+          "fields": [
+            {
+              "id": "id",
+              "path": "id"
+            },
+            {
+              "id": "revenue",
+              "path": "revenue"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "root": {
+    "id": "body",
+    "kind": "flow",
+    "children": [
+      {
+        "id": "revenue",
+        "kind": "metric",
+        "title": "Revenue",
+        "query": "totals",
+        "node": "all",
+        "output": "total-revenue"
+      },
+      {
+        "id": "sales",
+        "kind": "table",
+        "title": "Sales",
+        "query": "sales",
+        "levels": [
+          {
+            "node": "customers",
+            "columns": [
+              {
+                "output": "id",
+                "label": "id"
+              },
+              {
+                "output": "order-count",
+                "label": "order-count"
+              },
+              {
+                "output": "revenue",
+                "label": "revenue"
+              },
+              {
+                "output": "header-revenue",
+                "label": "header-revenue"
+              },
+              {
+                "output": "open-count",
+                "label": "open-count"
+              },
+              {
+                "output": "open-revenue",
+                "label": "open-revenue"
+              },
+              {
+                "output": "large-count",
+                "label": "large-count"
+              },
+              {
+                "output": "large-revenue",
+                "label": "large-revenue"
+              },
+              {
+                "output": "inline-open-revenue",
+                "label": "inline-open-revenue"
+              }
+            ]
+          },
+          {
+            "node": "orders",
+            "columns": [
+              {
+                "output": "id",
+                "label": "id"
+              },
+              {
+                "output": "line-count",
+                "label": "line-count"
+              },
+              {
+                "output": "revenue",
+                "label": "revenue"
+              }
+            ]
+          },
+          {
+            "node": "lines",
+            "columns": [
+              {
+                "output": "id",
+                "label": "id"
+              },
+              {
+                "output": "amount",
+                "label": "amount"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "open",
+        "kind": "table",
+        "title": "Open orders",
+        "query": "comparison",
+        "levels": [
+          {
+            "node": "customers",
+            "columns": [
+              {
+                "output": "id",
+                "label": "id"
+              },
+              {
+                "output": "open-count",
+                "label": "open-count"
+              },
+              {
+                "output": "open-revenue",
+                "label": "open-revenue"
+              }
+            ]
+          },
+          {
+            "node": "open-orders",
+            "columns": [
+              {
+                "output": "id",
+                "label": "id"
+              },
+              {
+                "output": "line-count",
+                "label": "line-count"
+              },
+              {
+                "output": "revenue",
+                "label": "revenue"
+              }
+            ]
+          },
+          {
+            "node": "open-lines",
+            "columns": [
+              {
+                "output": "id",
+                "label": "id"
+              },
+              {
+                "output": "amount",
+                "label": "amount"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

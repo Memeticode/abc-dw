@@ -15,9 +15,9 @@ public readonly record struct DateRange(DateOnly From, DateOnly Through);
 /// </summary>
 /// <remarks>
 /// A value is of a parameter the report declares, and says no more than that parameter
-/// takes: two days. Nothing here is a condition, a field, or anything else that says what
-/// may be read. What a value narrows is said by the report, and what a person may read is
-/// said by the application, in the context it gives.
+/// takes: two days, or some keys. Nothing here is a condition, a field, a path, or anything
+/// else that says what may be read. What a value narrows is said by the report, and what a
+/// person may read is said by the application, in the context it gives.
 /// </remarks>
 public sealed class ReportValues
 {
@@ -28,14 +28,27 @@ public sealed class ReportValues
     public IReadOnlyDictionary<string, DateRange> Ranges { get; init; } = new Dictionary<string, DateRange>(StringComparer.Ordinal);
 
     /// <summary>
+    /// The keys chosen for each parameter that is a selection, by the ID of the parameter:
+    /// one at least, each a <see cref="string"/> or a <see cref="long"/> as it was written,
+    /// in the order it was written. A parameter that is not there has nothing chosen, which
+    /// narrows nothing.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<object>> Selections { get; init; } =
+        new Dictionary<string, IReadOnlyList<object>>(StringComparer.Ordinal);
+
+    /// <summary>
     /// Reads values as a request writes them: an object with, for each parameter that is
-    /// set, its ID and an object with the two days, <c>{ "period": { "from": "2026-03-02", "through": "2026-03-06" } }</c>.
+    /// set, its ID and what it is set to. A period is an object with the two days, and a
+    /// selection a list of keys:
+    /// <c>{ "period": { "from": "2026-03-02", "through": "2026-03-06" }, "product": ["W", "G"] }</c>.
     /// </summary>
     /// <param name="values">The JSON.</param>
     /// <param name="errors">
     /// Everything that is wrong with it as a text, each with a path under <c>$.values</c>.
-    /// None when the values were read. Whether the report declares the parameters, and
-    /// whether each period ends no earlier than it starts, is told when the values are used.
+    /// None when the values were read. Whether the report declares the parameters, whether
+    /// each takes what is given for it, whether a period ends no earlier than it starts, and
+    /// whether a key is of the type its population is told apart by, is told when the values
+    /// are used.
     /// </param>
     /// <returns>The values, or null when something is wrong with the text.</returns>
     public static ReportValues? Read(JsonElement values, out IReadOnlyList<ReportError> errors)
@@ -54,6 +67,7 @@ public sealed class ReportValues
         }
 
         var ranges = new Dictionary<string, DateRange>(StringComparer.Ordinal);
+        var selections = new Dictionary<string, IReadOnlyList<object>>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var value in values.EnumerateObject())
         {
@@ -64,11 +78,50 @@ public sealed class ReportValues
                 continue;
             }
 
+            if (value.Value.ValueKind is JsonValueKind.Array)
+            {
+                var keys = new List<object>();
+                var count = 0;
+                foreach (var key in value.Value.EnumerateArray())
+                {
+                    if (key.ValueKind is JsonValueKind.String)
+                    {
+                        keys.Add(key.GetString()!);
+                    }
+                    else if (Whole(key) is { } whole)
+                    {
+                        keys.Add(whole);
+                    }
+                    else
+                    {
+                        Fail(
+                            ReportErrorCode.InvalidValue, $"{path}[{count}]",
+                            $"The value of '{value.Name}' holds {key.GetRawText()}, which is no key. A key is written as a text, such as \"W\", or as a whole number.");
+                    }
+
+                    count++;
+                }
+
+                if (count == 0)
+                {
+                    Fail(
+                        ReportErrorCode.EmptySelection, path,
+                        $"The value of '{value.Name}' is a list with no key in it. To choose nothing, leave '{value.Name}' out.");
+                }
+                else if (keys.Count == count)
+                {
+                    selections[value.Name] = keys;
+                }
+
+                continue;
+            }
+
             if (value.Value.ValueKind is not JsonValueKind.Object)
             {
                 Fail(
                     ReportErrorCode.InvalidValue, path,
-                    $"The value of '{value.Name}' is written as an object with the two days, 'from' and 'through'. To set nothing, leave '{value.Name}' out.");
+                    $"The value of '{value.Name}' is written as an object with the two days of a period, 'from' and 'through', or as a list " +
+                    $"of the keys that are chosen. To set nothing, leave '{value.Name}' out.");
                 continue;
             }
 
@@ -118,8 +171,15 @@ public sealed class ReportValues
             }
         }
 
-        return found.Count == 0 ? new() { Ranges = ranges } : null;
+        return found.Count == 0 ? new() { Ranges = ranges, Selections = selections } : null;
     }
+
+    /// <summary>A number as the whole number it is, however it is written, or null when it is none or does not fit 64 bits.</summary>
+    private static long? Whole(JsonElement number) =>
+        number.ValueKind is not JsonValueKind.Number ? null
+        : number.TryGetInt64(out var whole) ? whole
+        : number.TryGetDecimal(out var exact) && exact == decimal.Truncate(exact) && exact >= long.MinValue && exact <= long.MaxValue ? (long)exact
+        : null;
 
     /// <summary>A day as it is written, or null when the text is not exactly one: four digits, two, and two, of a day there is.</summary>
     private static DateOnly? Day(string text) =>

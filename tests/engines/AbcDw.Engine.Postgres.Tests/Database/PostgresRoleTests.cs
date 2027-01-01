@@ -495,7 +495,7 @@ public sealed class PostgresRoleTests(PostgresFixture postgres) : IAsyncLifetime
             subject, plain.Number, 10, filters: [new SqlFilter(new("label"), SqlFilterOperator.Contains, "TW")]);
         Assert.Equal(new object?[][] { [2, "two", "two"] }, failing.Rows.Select(row => row.ToArray()));
         Assert.Equal("abcdw_engineer", await AskAsync(
-            $"SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'validation.{DataValidationView.Of(plain).Name.Name}'::regclass"));
+            $"SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'validation.{DataValidationView.NameOf(plain).Name}'::regclass"));
 
         async Task<(DataValidationOutcome, long?)> OutcomeAsync(int number)
         {

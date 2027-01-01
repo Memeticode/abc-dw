@@ -65,6 +65,10 @@ internal static class DirectoryEndpoints
 
         var sources = api.MapGroup("/data-sources");
         sources.MapGet("/{id}/files", GetFilesAsync);
+
+        // A check reads files no load has copied yet, and says what is in them where something is wrong.
+        sources.MapGet("/{id}/files/check", CheckFilesAsync).WithMetadata(ApiAccess.Administration);
+        sources.MapPut("/{id}/folders", SetFoldersAsync);
         sources.MapGet("/{id}/loads", GetLoadsAsync);
         sources.MapPost("/{id}/loads", LoadAsync);
     }
@@ -265,16 +269,72 @@ internal static class DirectoryEndpoints
     private static async Task<DatasetFilesDto> FilesOfAsync(
         FileSourceController files, FileSource definition, SqlContext context, CancellationToken cancellationToken)
     {
+        // Where the source reads as it is now, which cannot be said while it names a variable there is none of.
+        FileSourcePlaces? now = null;
+        try
+        {
+            now = await files.GetPlacesAsync(definition.SourceId, context, cancellationToken);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
         try
         {
             return DatasetFilesDto.From(
-                definition, await files.GetFilesAsync(definition.SourceId, context, cancellationToken), null);
+                definition, await files.GetFilesAsync(definition.SourceId, context, cancellationToken), null, now);
         }
         catch (Exception unread) when (unread is IOException or InvalidOperationException)
         {
             return DatasetFilesDto.From(
-                definition, await files.GetCopiedFilesAsync(definition.SourceId, context, cancellationToken), unread.Message);
+                definition, await files.GetCopiedFilesAsync(definition.SourceId, context, cancellationToken), unread.Message, now);
         }
+    }
+
+    private static async Task<IResult> CheckFilesAsync(
+        string id,
+        DatasetLoadType? type,
+        HttpContext http,
+        ISqlDbController sql,
+        AllowedDirectories directories,
+        CancellationToken cancellationToken)
+    {
+        var files = new FileSourceController(sql, directories);
+        var context = ApiUser.Context(http);
+        if (await files.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchFileSource(id);
+        }
+
+        var checks = await files.CheckAsync(id, type ?? DatasetLoadType.Incremental, context, cancellationToken);
+        return Results.Ok(checks.Select(FileCheckDto.From));
+    }
+
+    private static async Task<IResult> SetFoldersAsync(
+        string id,
+        SetFileSourceFoldersRequest request,
+        bool? preview,
+        HttpContext http,
+        ISqlDbController sql,
+        AllowedDirectories directories,
+        CancellationToken cancellationToken)
+    {
+        var files = new FileSourceController(sql, directories);
+        var context = ApiUser.Context(http);
+        if (await files.GetAsync(id, context, cancellationToken) is null)
+        {
+            return NoSuchFileSource(id);
+        }
+
+        var folders = SetFileSourceFoldersRequest.FoldersOf(request.Archive, request.Rejected);
+        if (preview == true)
+        {
+            var plan = await files.PlanSetFoldersAsync(id, folders, context, cancellationToken);
+            return Results.Ok(await PreviewDto.OfAsync(sql, plan, context, cancellationToken));
+        }
+
+        await files.SetFoldersAsync(id, folders, context, cancellationToken);
+        return Results.Ok(new FileSourceFoldersDto(folders.Archive, folders.Rejected));
     }
 
     private static async Task<IResult> GetLoadsAsync(

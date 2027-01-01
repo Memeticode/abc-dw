@@ -27,6 +27,9 @@
     <Compile Include="..\AbcDw.Core.Tests\Semantic\Query\QueryFixtures.cs" Link="Semantic\QueryFixtures.cs" />
     <!-- The customers, orders, and tickets whose open orders are said once, which the core's and the engines' tests are written over. -->
     <Compile Include="..\AbcDw.Core.Tests\Semantic\OpenOrderFixture.cs" Link="Semantic\OpenOrderFixture.cs" />
+    <!-- The customers, orders, lines, and products of the cases a selection is routed along a path in, and the report of version 3 over them. -->
+    <Compile Include="..\AbcDw.Core.Tests\Semantic\PathFilterFixture.cs" Link="Semantic\PathFilterFixture.cs" />
+    <Compile Include="..\AbcDw.Core.Tests\Reporting\SalesReport.cs" Link="Reports\SalesReport.cs" />
   </ItemGroup>
 
   <ItemGroup>

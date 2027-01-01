@@ -361,6 +361,22 @@ export interface Transformation extends TransformationSummary {
   incrementalSql: string | null
   /** Its full query: its SQL with every tag left out. */
   fullSql: string
+  /**
+   * The environment variables its SQL names that were given another value since its table was
+   * last loaded whole, each with the value the rows were loaded with. Empty when the table
+   * holds what the present values produce.
+   */
+  earlierValues: EarlierValue[]
+}
+
+/** An earlier value of an environment variable that the table of a transformation still holds rows of. */
+export interface EarlierValue {
+  variable: string
+  kind: string
+  /** The value the variable had when the table was last loaded whole, as it is written. */
+  value: string
+  /** When the variable was given another value. */
+  changedAt: string
 }
 
 /** A definition to register, or what a registered one is to become. */

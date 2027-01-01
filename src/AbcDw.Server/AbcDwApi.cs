@@ -165,6 +165,7 @@ public static class AbcDwApi
         api.MapGet("/health", HealthAsync).AllowAnonymous();
         api.MapSessionEndpoints();
         api.MapAdministrationEndpoints();
+        api.MapEnvironmentVariableEndpoints();
         api.MapUserEndpoints();
         api.MapSignInMethodEndpoints();
         api.MapSecretEndpoints();

@@ -96,8 +96,7 @@ public sealed partial class SqlServerSqlDbController
         }
 
         var parameters = new (string, object)[] { ("schema", relation.Schema), ("name", relation.Name) };
-        var keys = await ReadAsync(
-            KeyColumnsSql("", $"= {RelationId}", primaryOnly: false), ReadKeyColumn, cancellationToken, parameters);
+        var keys = await ReadKeyColumnsAsync(relation, cancellationToken);
         var foreignKeys = await ReadAsync(
             ForeignKeyColumnsSql("", $"= {RelationId}"), ReadForeignKeyColumn, cancellationToken, parameters);
 
@@ -124,6 +123,22 @@ public sealed partial class SqlServerSqlDbController
             .. ChecksOf(checks, HiddenCondition(null)),
         ];
     }
+
+    // SQL Server is asked for each kind of constraint apart, so the keys alone are one question where all of them are three.
+    protected override async Task<List<SqlRelationConstraint>?> ReadRelationKeyConstraintsAsync(
+        SqlObjectName relation, CancellationToken cancellationToken) =>
+        await ObjectExistsAsync(relation, [.. ReadableTypes, .. SynonymTypes], cancellationToken)
+            ? [.. KeysOf(await ReadKeyColumnsAsync(relation, cancellationToken)).Select(key => key.Constraint)]
+            : null;
+
+    /// <summary>The columns of the primary key and of the unique constraints of one relation.</summary>
+    private Task<List<KeyColumn>> ReadKeyColumnsAsync(SqlObjectName relation, CancellationToken cancellationToken) =>
+        ReadAsync(
+            KeyColumnsSql("", $"= {RelationId}", primaryOnly: false),
+            ReadKeyColumn,
+            cancellationToken,
+            ("schema", relation.Schema),
+            ("name", relation.Name));
 
     protected override async Task<List<(SqlObjectName Relation, SqlRelationConstraint Key)>> ReadRelationKeysAsync(
         IReadOnlyList<SqlObjectName> relations, CancellationToken cancellationToken)
@@ -433,7 +448,7 @@ public sealed partial class SqlServerSqlDbController
     {
         var described = await ReadAsync(
             """
-            SELECT name, system_type_name, is_nullable, error_message
+            SELECT name, system_type_name, is_nullable, error_message, collation_name
             FROM sys.dm_exec_describe_first_result_set(@sql, NULL, 0)
             WHERE is_hidden = 0 OR error_message IS NOT NULL
             ORDER BY column_ordinal
@@ -442,7 +457,8 @@ public sealed partial class SqlServerSqlDbController
                 Name: reader.IsDBNull(0) ? "" : reader.GetString(0),
                 Type: reader.IsDBNull(1) ? "" : reader.GetString(1),
                 IsNullable: reader.IsDBNull(2) || reader.GetBoolean(2),
-                Error: reader.IsDBNull(3) ? null : reader.GetString(3)),
+                Error: reader.IsDBNull(3) ? null : reader.GetString(3),
+                Collation: reader.IsDBNull(4) ? null : reader.GetString(4)),
             cancellationToken,
             ("sql", $"SELECT * FROM {Quote(synonym)}"));
 
@@ -453,7 +469,7 @@ public sealed partial class SqlServerSqlDbController
 
         // The type arrives with its size, such as decimal(38,10) or nvarchar(max).
         return described
-            .Select(column => new SqlCatalogColumn(column.Name, column.Type.Split('(')[0], column.IsNullable))
+            .Select(column => new SqlCatalogColumn(column.Name, column.Type.Split('(')[0], column.IsNullable, Collation: column.Collation))
             .ToList();
     }
 }

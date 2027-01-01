@@ -42,6 +42,20 @@ internal sealed partial class SqlServerSqlDialect : ISqlDialect
 
     public string Quote(SqlColumnName name) => Quote(name.Name);
 
+    // A whole number is written as a bigint whatever its size: SQL Server would take 365 for an
+    // int and 3000000000 for a numeric. A negative decimal stands in brackets, so that a minus
+    // sign before the tag does not make a comment of the two.
+    public string Literal(object value) => value switch
+    {
+        string text => $"N'{text.Replace("'", "''", StringComparison.Ordinal)}'",
+        bool flag => flag ? "CAST(1 AS bit)" : "CAST(0 AS bit)",
+        long number => $"CAST({number.ToString(CultureInfo.InvariantCulture)} AS bigint)",
+        decimal number when number < 0 => $"({number.ToString(CultureInfo.InvariantCulture)})",
+        decimal number => number.ToString(CultureInfo.InvariantCulture),
+        DateOnly date => $"CAST('{date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}' AS date)",
+        _ => throw new NotSupportedException($"A value of type {value?.GetType().Name ?? "null"} cannot be written in SQL here."),
+    };
+
     // SQL Server keeps every column that has a data kind as the type of that kind, and none
     // of its columns offers another way to be read.
     public string ReadAs(SqlColumn column, SqlColumnReading? reading = null) => reading is null
