@@ -29,8 +29,10 @@ internal static class ReportAgentTools
         "Reports: what to show a person of the answers the semantic layer gives. A report has a title, the queries it " +
         "asks, each a question in the terms of the semantic layer under an ID of its own, and a tree of elements that " +
         "show the answers: a metric shows one number, a table shows rows whose rows open into the rows of the next " +
-        "level, and a flow holds elements one after another. A report holds no SQL and names no table. It is checked " +
-        "against the semantic layer, read from the data page by page, and kept with a history.");
+        "level, and a flow holds elements one after another. It can declare parameters that whoever reads it sets, a " +
+        "period and a choice of entities of a population, each bound to queries by a path of fields, such as " +
+        "orders.lines.product, which says what of a row it narrows. A report holds no SQL and names no table. It is " +
+        "checked against the semantic layer, read from the data page by page, and kept with a history.");
 
     private const string QueryNote =
         "A query is {\"root\": node}. A node is an object with 'id', its own within the query; 'kind', members or aggregate; " +

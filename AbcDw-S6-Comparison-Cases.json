@@ -1,0 +1,375 @@
+{
+  "purpose": "S6 test data and expected results for customer-sales-yoy.v4.report.json. Test notation only. Use the semantic definitions in PathFilterFixture and these replacement rows.",
+  "conventions": [
+    "Each case starts afresh from data. A relation is given by its key. Monetary values are exact whole units. Growth is a raw ratio, with absolute tolerance 0.000000001.",
+    "Apply replaceLineAmounts by line ID or replaceExpression to the persisted model before execution. Supply restrictions via trusted context, never via reader values.",
+    "Use values as the report payload property of that name. Date endpoints are inclusive. Pass all three derived path filters to semantic tests, omitting the product filter when clear.",
+    "Read customerRows in customerColumns order, by customer ID. Each order row follows orderColumns, sorted by order ID. Look up the customer and placed-on date in data.orders. Lines are listed by ID. Check their displayed amounts against the data after replacements.",
+    "Compare expansion rows under the correct parent. Every missing branch is empty. Recompute totals at summary scope. Count zero, missing sums null, arithmetic with null and division by zero yield null.",
+    "rejections describes report page calls. Assert no data statement for the affected query. Each code is an expected entry within errors."
+  ],
+  "data": {
+    "products": [{"code": "W", "name": "Widget"}, {"code": "G", "name": "Gadget"}, {"code": "X", "name": "Gizmo"}],
+    "customers": [
+      {"id": 1, "name": "Alice"},
+      {"id": 2, "name": "Bob"},
+      {"id": 3, "name": "Charlie"},
+      {"id": 4, "name": "Dana"},
+      {"id": 5, "name": "Eve"}
+    ],
+    "orders": [
+      {"id": 101, "customer": 1, "placed-on": "2026-12-01", "status": "open", "header-amount": 85},
+      {"id": 102, "customer": 1, "placed-on": "2026-12-20", "status": "paid", "header-amount": 40},
+      {"id": 103, "customer": 1, "placed-on": "2025-12-31", "status": "open", "header-amount": 85},
+      {"id": 104, "customer": 1, "placed-on": "2025-12-03", "status": "paid", "header-amount": 30},
+      {"id": 105, "customer": 2, "placed-on": "2026-12-31", "status": "paid", "header-amount": 200},
+      {"id": 106, "customer": 3, "placed-on": "2025-12-01", "status": "open", "header-amount": 200},
+      {"id": 107, "customer": 4, "placed-on": "2024-12-10", "status": "paid", "header-amount": 900},
+      {"id": 108, "customer": 4, "placed-on": "2026-12-12", "status": "paid", "header-amount": 30},
+      {"id": 109, "customer": 4, "placed-on": "2025-12-15", "status": "open", "header-amount": 0},
+      {"id": 110, "customer": 5, "placed-on": "2026-12-19", "status": "open", "header-amount": null},
+      {"id": 111, "customer": 5, "placed-on": "2025-12-19", "status": "paid", "header-amount": 10},
+      {"id": 112, "customer": 4, "placed-on": "2026-12-02", "status": "open", "header-amount": 0},
+      {"id": 113, "customer": 1, "placed-on": "2024-02-29", "status": "paid", "header-amount": 15},
+      {"id": 114, "customer": 1, "placed-on": "2023-02-28", "status": "open", "header-amount": 10},
+      {"id": 115, "customer": 1, "placed-on": "2026-11-30", "status": "paid", "header-amount": 600}
+    ],
+    "lines": [
+      {"id": 1011, "order": 101, "product": "W", "amount": 40},
+      {"id": 1012, "order": 101, "product": "W", "amount": 20},
+      {"id": 1013, "order": 101, "product": "G", "amount": 25},
+      {"id": 1021, "order": 102, "product": "W", "amount": 40},
+      {"id": 1031, "order": 103, "product": "W", "amount": 50},
+      {"id": 1032, "order": 103, "product": "G", "amount": 35},
+      {"id": 1041, "order": 104, "product": "W", "amount": 30},
+      {"id": 1051, "order": 105, "product": "W", "amount": 150},
+      {"id": 1052, "order": 105, "product": "G", "amount": 50},
+      {"id": 1061, "order": 106, "product": "W", "amount": 200},
+      {"id": 1071, "order": 107, "product": "W", "amount": 900},
+      {"id": 1081, "order": 108, "product": "G", "amount": 30},
+      {"id": 1091, "order": 109, "product": "G", "amount": 0},
+      {"id": 1101, "order": 110, "product": "X", "amount": null},
+      {"id": 1111, "order": 111, "product": "X", "amount": 10},
+      {"id": 1131, "order": 113, "product": "W", "amount": 15},
+      {"id": 1141, "order": 114, "product": "W", "amount": 10},
+      {"id": 1151, "order": 115, "product": "G", "amount": 600}
+    ]
+  },
+  "customerColumns": [
+    "id",
+    "name",
+    "current-count",
+    "prior-count",
+    "current-revenue",
+    "prior-revenue",
+    "revenue-change",
+    "revenue-growth"
+  ],
+  "orderColumns": ["id", "line-count", "revenue", "line-ids"],
+  "cases": [
+    {
+      "id": "widget",
+      "checks": "The same customer can have two orders on both sides. Retain customers present in either period.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {
+          "customer-count": 3,
+          "total-current": 250,
+          "total-prior": 280,
+          "total-change": -30,
+          "total-growth": -0.10714285714285714
+        },
+        "customerRows": [
+          [1, "Alice", 2, 2, 100, 80, 20, 0.25],
+          [2, "Bob", 1, 0, 150, null, null, null],
+          [3, "Charlie", 0, 1, null, 200, null, null]
+        ],
+        "expansions": {
+          "current-orders": [[101, 2, 60, [1011, 1012]], [102, 1, 40, [1021]], [105, 1, 150, [1051]]],
+          "prior-orders": [[103, 1, 50, [1031]], [104, 1, 30, [1041]], [106, 1, 200, [1061]]]
+        }
+      }
+    },
+    {
+      "id": "product-cleared",
+      "checks": "Remove only the product condition. Keep an order with no lines and count it.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {
+          "customer-count": 5,
+          "total-current": 355,
+          "total-prior": 325,
+          "total-change": 30,
+          "total-growth": 0.09230769230769231
+        },
+        "customerRows": [
+          [1, "Alice", 2, 2, 125, 115, 10, 0.08695652173913043],
+          [2, "Bob", 1, 0, 200, null, null, null],
+          [3, "Charlie", 0, 1, null, 200, null, null],
+          [4, "Dana", 2, 1, 30, 0, 30, null],
+          [5, "Eve", 1, 1, null, 10, null, null]
+        ],
+        "expansions": {
+          "current-orders": [
+            [101, 3, 85, [1011, 1012, 1013]],
+            [102, 1, 40, [1021]],
+            [105, 2, 200, [1051, 1052]],
+            [108, 1, 30, [1081]],
+            [110, 1, null, [1101]],
+            [112, 0, null, []]
+          ],
+          "prior-orders": [
+            [103, 2, 85, [1031, 1032]],
+            [104, 1, 30, [1041]],
+            [106, 1, 200, [1061]],
+            [109, 1, 0, [1091]],
+            [111, 1, 10, [1111]]
+          ]
+        }
+      }
+    },
+    {
+      "id": "gadget",
+      "checks": "Dana has a genuine prior value of zero. The change is 30 and growth is null.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["G"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {"customer-count": 3, "total-current": 105, "total-prior": 35, "total-change": 70, "total-growth": 2.0},
+        "customerRows": [
+          [1, "Alice", 1, 1, 25, 35, -10, -0.2857142857142857],
+          [2, "Bob", 1, 0, 50, null, null, null],
+          [4, "Dana", 1, 1, 30, 0, 30, null]
+        ],
+        "expansions": {
+          "current-orders": [[101, 1, 25, [1013]], [105, 1, 50, [1052]], [108, 1, 30, [1081]]],
+          "prior-orders": [[103, 1, 35, [1032]], [109, 1, 0, [1091]]]
+        }
+      }
+    },
+    {
+      "id": "multiple-products",
+      "checks": "Deduplicate selected keys. Each matching line contributes once. Exclude the empty order.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["G", "W", "W"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {
+          "customer-count": 4,
+          "total-current": 355,
+          "total-prior": 315,
+          "total-change": 40,
+          "total-growth": 0.12698412698412698
+        },
+        "customerRows": [
+          [1, "Alice", 2, 2, 125, 115, 10, 0.08695652173913043],
+          [2, "Bob", 1, 0, 200, null, null, null],
+          [3, "Charlie", 0, 1, null, 200, null, null],
+          [4, "Dana", 1, 1, 30, 0, 30, null]
+        ],
+        "expansions": {
+          "current-orders": [[101, 3, 85, [1011, 1012, 1013]], [102, 1, 40, [1021]], [105, 2, 200, [1051, 1052]], [108, 1, 30, [1081]]],
+          "prior-orders": [[103, 2, 85, [1031, 1032]], [104, 1, 30, [1041]], [106, 1, 200, [1061]], [109, 1, 0, [1091]]]
+        }
+      }
+    },
+    {
+      "id": "null-revenue",
+      "checks": "A matching line with unknown amount is evidence of participation.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["X"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {"customer-count": 1, "total-current": null, "total-prior": 10, "total-change": null, "total-growth": null},
+        "customerRows": [[5, "Eve", 1, 1, null, 10, null, null]],
+        "expansions": {"current-orders": [[110, 1, null, [1101]]], "prior-orders": [[111, 1, 10, [1111]]]}
+      }
+    },
+    {
+      "id": "no-match",
+      "checks": "There is one unsegmented total row with a zero count and no sums.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["ZZ"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {"customer-count": 0, "total-current": null, "total-prior": null, "total-change": null, "total-growth": null},
+        "customerRows": [],
+        "expansions": {"current-orders": [], "prior-orders": []}
+      }
+    },
+    {
+      "id": "current-only",
+      "checks": "An absent prior total yields a null change and rate.",
+      "values": {"period": {"from": "2024-12-01", "through": "2024-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2023-12-01", "through": "2023-12-31"},
+        "totals": {"customer-count": 1, "total-current": 900, "total-prior": null, "total-change": null, "total-growth": null},
+        "customerRows": [[4, "Dana", 1, 0, 900, null, null, null]],
+        "expansions": {"current-orders": [[107, 1, 900, [1071]]], "prior-orders": []}
+      }
+    },
+    {
+      "id": "prior-only",
+      "checks": "A customer can qualify entirely on prior orders.",
+      "values": {"period": {"from": "2027-12-01", "through": "2027-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2026-12-01", "through": "2026-12-31"},
+        "totals": {"customer-count": 2, "total-current": null, "total-prior": 250, "total-change": null, "total-growth": null},
+        "customerRows": [[1, "Alice", 0, 2, null, 100, null, null], [2, "Bob", 0, 1, null, 150, null, null]],
+        "expansions": {
+          "current-orders": [],
+          "prior-orders": [[101, 2, 60, [1011, 1012]], [102, 1, 40, [1021]], [105, 1, 150, [1051]]]
+        }
+      }
+    },
+    {
+      "id": "zero-current",
+      "checks": "An actual zero divided against a nonzero baseline gives a decline of 100 percent.",
+      "replaceLineAmounts": {"1011": 0, "1012": 0, "1021": 0, "1051": 0},
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {"customer-count": 3, "total-current": 0, "total-prior": 280, "total-change": -280, "total-growth": -1.0},
+        "customerRows": [
+          [1, "Alice", 2, 2, 0, 80, -80, -1.0],
+          [2, "Bob", 1, 0, 0, null, null, null],
+          [3, "Charlie", 0, 1, null, 200, null, null]
+        ],
+        "expansions": {
+          "current-orders": [[101, 2, 0, [1011, 1012]], [102, 1, 0, [1021]], [105, 1, 0, [1051]]],
+          "prior-orders": [[103, 1, 50, [1031]], [104, 1, 30, [1041]], [106, 1, 200, [1061]]]
+        }
+      }
+    },
+    {
+      "id": "one-day",
+      "checks": "The date boundaries include both endpoints. One day selects a different customer on each side.",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-01"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-01"},
+        "totals": {"customer-count": 2, "total-current": 60, "total-prior": 200, "total-change": -140, "total-growth": -0.7},
+        "customerRows": [[1, "Alice", 1, 0, 60, null, null, null], [3, "Charlie", 0, 1, null, 200, null, null]],
+        "expansions": {"current-orders": [[101, 2, 60, [1011, 1012]]], "prior-orders": [[106, 1, 200, [1061]]]}
+      }
+    },
+    {
+      "id": "leap-day",
+      "checks": "Shift each endpoint by a calendar year. Clamp to the last valid day.",
+      "values": {"period": {"from": "2024-02-29", "through": "2024-02-29"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2023-02-28", "through": "2023-02-28"},
+        "totals": {"customer-count": 1, "total-current": 15, "total-prior": 10, "total-change": 5, "total-growth": 0.5},
+        "customerRows": [[1, "Alice", 1, 1, 15, 10, 5, 0.5]],
+        "expansions": {"current-orders": [[113, 1, 15, [1131]]], "prior-orders": [[114, 1, 10, [1141]]]}
+      }
+    },
+    {
+      "id": "cross-year",
+      "checks": "Shift both endpoints, including a change in calendar year.",
+      "values": {"period": {"from": "2025-12-31", "through": "2026-12-01"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2024-12-31", "through": "2025-12-01"},
+        "totals": {"customer-count": 2, "total-current": 110, "total-prior": 200, "total-change": -90, "total-growth": -0.45},
+        "customerRows": [[1, "Alice", 2, 0, 110, null, null, null], [3, "Charlie", 0, 1, null, 200, null, null]],
+        "expansions": {
+          "current-orders": [[101, 2, 60, [1011, 1012]], [103, 1, 50, [1031]]],
+          "prior-orders": [[106, 1, 200, [1061]]]
+        }
+      }
+    },
+    {
+      "id": "same-order-both-sides",
+      "checks": "Overlapping ranges can include an order once in each eligible branch.",
+      "values": {"period": {"from": "2025-12-01", "through": "2026-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2024-12-01", "through": "2025-12-31"},
+        "totals": {
+          "customer-count": 4,
+          "total-current": 530,
+          "total-prior": 1180,
+          "total-change": -650,
+          "total-growth": -0.5508474576271186
+        },
+        "customerRows": [
+          [1, "Alice", 4, 2, 180, 80, 100, 1.25],
+          [2, "Bob", 1, 0, 150, null, null, null],
+          [3, "Charlie", 1, 1, 200, 200, 0, 0.0],
+          [4, "Dana", 0, 1, null, 900, null, null]
+        ],
+        "expansions": {
+          "current-orders": [
+            [101, 2, 60, [1011, 1012]],
+            [102, 1, 40, [1021]],
+            [103, 1, 50, [1031]],
+            [104, 1, 30, [1041]],
+            [105, 1, 150, [1051]],
+            [106, 1, 200, [1061]]
+          ],
+          "prior-orders": [[103, 1, 50, [1031]], [104, 1, 30, [1041]], [106, 1, 200, [1061]], [107, 1, 900, [1071]]]
+        }
+      }
+    },
+    {
+      "id": "trusted-root",
+      "checks": "The application checks all-time revenue before any product or date selection. Alice is excluded.",
+      "restrictions": [{"id": "limit", "entity": "customer", "condition": "less-than(revenue, 500)"}],
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {"customer-count": 2, "total-current": 150, "total-prior": 200, "total-change": -50, "total-growth": -0.25},
+        "customerRows": [[2, "Bob", 1, 0, 150, null, null, null], [3, "Charlie", 0, 1, null, 200, null, null]],
+        "expansions": {"current-orders": [[105, 1, 150, [1051]]], "prior-orders": [[106, 1, 200, [1061]]]}
+      }
+    },
+    {
+      "id": "source-changed",
+      "checks": "Edit the saved Orders attribute once. Both customer columns and both totals follow it. Order.revenue still sums lines.",
+      "replaceExpression": {"orders.total-revenue": "members().sum(header-amount)"},
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": ["W"]},
+      "expected": {
+        "priorRange": {"from": "2025-12-01", "through": "2025-12-31"},
+        "totals": {
+          "customer-count": 3,
+          "total-current": 325,
+          "total-prior": 315,
+          "total-change": 10,
+          "total-growth": 0.031746031746031744
+        },
+        "customerRows": [
+          [1, "Alice", 2, 2, 125, 115, 10, 0.08695652173913043],
+          [2, "Bob", 1, 0, 200, null, null, null],
+          [3, "Charlie", 0, 1, null, 200, null, null]
+        ],
+        "expansions": {
+          "current-orders": [[101, 2, 60, [1011, 1012]], [102, 1, 40, [1021]], [105, 1, 150, [1051]]],
+          "prior-orders": [[103, 1, 50, [1031]], [104, 1, 30, [1041]], [106, 1, 200, [1061]]]
+        }
+      }
+    }
+  ],
+  "rejections": [
+    {"id": "period-missing", "values": {"product": ["W"]}, "error": "PeriodRequired"},
+    {"id": "no-values", "values": {}, "error": "PeriodRequired"},
+    {
+      "id": "invalid-days",
+      "values": {"period": {"from": "2026-12-02", "through": "2026-12-01"}},
+      "error": "ReversedRange"
+    },
+    {
+      "id": "shift-underflow",
+      "values": {"period": {"from": "0001-01-01", "through": "0001-01-31"}},
+      "error": "DateShiftOutOfRange"
+    },
+    {
+      "id": "injected-period",
+      "values": {
+        "period": {"from": "2026-12-01", "through": "2026-12-31"},
+        "prior": {"from": "1999-12-01", "through": "1999-12-31"}
+      },
+      "error": "UnknownParameter"
+    },
+    {
+      "id": "explicit-empty-selection",
+      "values": {"period": {"from": "2026-12-01", "through": "2026-12-31"}, "product": []},
+      "error": "EmptySelection"
+    }
+  ]
+}

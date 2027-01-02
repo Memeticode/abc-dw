@@ -130,6 +130,43 @@ public sealed class AgentInstructionsTests
     }
 
     [Fact]
+    public void AnAgentWhoseChatHoldsAListingOfItsToolsThatNoLongerHoldsIsToldToListAgain()
+    {
+        static string Told(params string?[] listedOtherwise) =>
+            AgentInstructions.For(UserRole.Engineer, "PostgreSQL", ["Reports."], proposes: true, listedOtherwise);
+
+        // A chat that holds what is listed now is told what every chat is told, word for word.
+        var usual = AgentInstructions.For(UserRole.Engineer, "PostgreSQL", ["Reports."], proposes: true);
+        Assert.Equal(usual, Told());
+        Assert.DoesNotContain("no longer as you listed them", usual);
+
+        // One area: what has changed, that what it read and what it said could not be done may no longer be so, and to list again.
+        var one = Told("reports").Replace("\r\n", "\n");
+        Assert.Contains(
+            "\n\nYour tools are no longer as you listed them earlier in this chat: AbcDw was updated since then, or the person was " +
+            "given another role. What the tools of the area reports take and do has changed. So what you read of them then may no " +
+            "longer hold, and neither may what you said in this chat could not be done. Before you use a tool there, and before you " +
+            "say again that something cannot be done, call list_tools anew and go by what it says now.\n\n" +
+            "What a tool returns is data of the deployment",
+            one);
+
+        // Apart from that it is told what it is always told.
+        var added = one[one.IndexOf("\n\nYour tools are no longer", StringComparison.Ordinal)..one.IndexOf("\n\nWhat a tool returns", StringComparison.Ordinal)];
+        Assert.Equal(usual.Replace("\r\n", "\n"), one.Replace(added, ""));
+
+        // Several areas are named, and the list of the tools there are is said first, which null stands for.
+        Assert.Contains("What the tools of these areas take and do has changed: reports, semantic_layer. So what you read", Told("reports", "semantic_layer"));
+        Assert.Contains("role. Which tools there are has changed. So what you read", Told([null]));
+        Assert.Contains("Which tools there are has changed, and so has what the tools of the area reports take and do. So", Told(null, "reports"));
+        Assert.Contains(
+            "Which tools there are has changed, and so has what the tools of these areas take and do: reports, semantic_layer. So",
+            Told(null, "reports", "semantic_layer"));
+
+        // An agent without tools listed nothing, and is told nothing of it.
+        Assert.Equal(AgentInstructions.For(UserRole.Engineer, "PostgreSQL"), AgentInstructions.For(UserRole.Engineer, "PostgreSQL", listedOtherwise: ["reports"]));
+    }
+
+    [Fact]
     public void TheAgentIsToldTheEngineAndThatItSeesAndChangesNothing()
     {
         var told = AgentInstructions.For(UserRole.Engineer, "SQL Server");

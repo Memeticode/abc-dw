@@ -49,6 +49,15 @@ namespace AbcDw;
 /// they wrote there, with every such message: so it knows what "this table" is, and where
 /// its user has gone since. It is told nothing of a page between two messages.
 /// </para>
+/// <para>
+/// A chat lists its tools when it first needs them, and what it read stays in it. What is
+/// listed can be another thing by the time the chat goes on: AbcDw was updated, or its user was
+/// given another role. So with every round the listings the agent is held to have read are set
+/// against what is listed now, as <see cref="AgentToolCatalog.ListedOtherwise"/> does, and
+/// where one no longer holds the agent is told so in what it is told before the chat, until a
+/// round has listed it again. Nothing of that is kept in the chat: it is how things stand
+/// when the provider is asked.
+/// </para>
 /// </remarks>
 /// <param name="sql">The controller that reaches the deployment's database.</param>
 /// <param name="clock">What tells the time, or null for the time it is.</param>
@@ -128,11 +137,8 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         }
 
         var user = await new UserController(sql).GetAsync(userName, cancellationToken: CancellationToken.None);
-        var instructions = AgentInstructions.For(
-            user.Role,
-            sql.EngineName,
-            tools?.Catalog.AreasFor(user.Role).Select(area => area.About).ToArray() ?? [],
-            tools?.Catalog.For(user.Role).Any(tool => tool.Changes) == true);
+        var covers = tools?.Catalog.AreasFor(user.Role).Select(area => area.About).ToArray() ?? [];
+        var proposes = tools?.Catalog.For(user.Role).Any(tool => tool.Changes) == true;
 
         // The agent is told of the mode its user set the chat to, where that is not what it was
         // told last. Not after an answer that is asked for again, which nothing is to follow.
@@ -152,13 +158,16 @@ public sealed class AgentChatAnswerer(ISqlDbController sql, TimeProvider? clock 
         for (var round = 1; ; round++)
         {
             // The provider keeps nothing between rounds, so each request holds the whole chat
-            // so far, and the same two tools every time.
+            // so far, and the same two tools every time. What the agent is told before the chat
+            // is the same every time too, but for which of the listings it read no longer hold.
+            var sent = ToSend(messages);
             var request = new AgentRequest
             {
                 Model = model,
                 Key = key,
-                Instructions = instructions,
-                Messages = ToSend(messages),
+                Instructions = AgentInstructions.For(
+                    user.Role, sql.EngineName, covers, proposes, tools?.Catalog.ListedOtherwise(user.Role, sent)),
+                Messages = sent,
                 Tools = tools is null ? [] : AgentToolCatalog.Tools,
             };
             var said = await AskAsync(chatId, userName, provider, request, follower, stop);

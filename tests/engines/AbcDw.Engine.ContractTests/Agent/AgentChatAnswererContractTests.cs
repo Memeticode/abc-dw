@@ -418,6 +418,77 @@ public abstract class AgentChatAnswererContractTests(SqlEngineFixture engine)
     });
 
     [Fact]
+    public Task AnAgentWhoseChatHoldsAListingThatNoLongerHoldsIsToldSoUntilItHasListedAgain() => WithDatabaseAsync(async (database, chats, script) =>
+    {
+        const string covers = "Reference data: small tables that people edit by hand.";
+
+        // The tools as a later version of AbcDw has them: one of them says how a filter is written, which it did not.
+        var tools = new Tools();
+        var later = new AgentChatTools(
+            new AgentToolCatalog(
+                [new AgentToolArea("reference_data", covers)],
+                [
+                    .. Tools.Catalog.For(UserRole.Administrator).Select(tool =>
+                        tool.Name == "reference_rows" ? tool with { Details = "A filter is written column:operator:value." } : tool),
+                ]),
+            tools);
+        script
+            .Says(
+                null,
+                new AgentToolCall("c1", AgentToolCatalog.ListTool, "{}"),
+                new AgentToolCall("c2", AgentToolCatalog.ListTool, """{"area":"reference_data"}"""))
+            .Says("The rows cannot be filtered.")
+            .Says("Let me look again.", new AgentToolCall("c3", AgentToolCatalog.ListTool, """{"area":"Reference data"}"""))
+            .Says("They can be filtered now.")
+            .Says("Yes.")
+            .Says("Not any more.");
+        var chat = await chats.StartAsync(Ana);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Can the rows of a reference be filtered?"));
+        await AnswerAsync(database, script, chat.Id, tools: tools.AsTools());
+
+        // While the chat holds what is listed, the agent is told what it is always told.
+        var usual = AgentInstructions.For(UserRole.Engineer, database.EngineName, [covers], proposes: true);
+        Assert.Equal([usual, usual], script.Requests.Select(request => request.Instructions));
+
+        // AbcDw is updated, and the chat goes on. The agent is told that the area is no longer as it listed it. The
+        // tools there are stayed the same, so nothing is said of the list of them.
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("How about now?"));
+        await AnswerAsync(database, script, chat.Id, tools: later);
+        Assert.Equal(
+            AgentInstructions.For(UserRole.Engineer, database.EngineName, [covers], proposes: true, ["reference_data"]),
+            script.Requests[2].Instructions);
+        Assert.Contains("What the tools of the area reference_data take and do has changed.", script.Requests[2].Instructions);
+        Assert.DoesNotContain("Which tools there are has changed", script.Requests[2].Instructions);
+
+        // It listed the area again in that round, so the round after it is told nothing of it, and neither is the next answer.
+        Assert.Equal($"Tool: result c3 {later.Catalog.List(UserRole.Engineer, "reference_data")}", SentInFull(script.Requests[3])[^1]);
+        Assert.Equal(usual, script.Requests[3].Instructions);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("Sure?"));
+        await AnswerAsync(database, script, chat.Id, tools: later);
+        Assert.Equal(usual, script.Requests[4].Instructions);
+
+        // Nothing of it is kept in the chat, which holds what was written, asked, and answered, as every chat does.
+        Assert.Equal(
+            [
+                AgentMessageRole.User, AgentMessageRole.Agent, AgentMessageRole.Tool, AgentMessageRole.Agent,
+                AgentMessageRole.User, AgentMessageRole.Agent, AgentMessageRole.Tool, AgentMessageRole.Agent,
+                AgentMessageRole.User, AgentMessageRole.Agent,
+            ],
+            (await chats.GetMessagesAsync(chat.Id, Ana)).Select(message => message.Message.Role));
+
+        // A user who is given another role is listed otherwise too: as a consumer she has fewer tools than her chat read of.
+        await new UserController(database).ChangeAsync(Ana, UserRole.Consumer, isEnabled: true);
+        await chats.AddAsync(chat.Id, Ana, AgentMessage.OfUser("May I drop one?"));
+        await AnswerAsync(database, script, chat.Id, tools: later);
+        Assert.Equal(
+            AgentInstructions.For(UserRole.Consumer, database.EngineName, [covers], proposes: false, [null, "reference_data"]),
+            script.Requests[5].Instructions);
+        Assert.Contains(
+            "Which tools there are has changed, and so has what the tools of the area reference_data take and do.",
+            script.Requests[5].Instructions);
+    });
+
+    [Fact]
     public Task AToolIsListedAndUsedOnlyForAUserWhoseRoleMayUseIt() => WithDatabaseAsync(async (database, chats, script) =>
     {
         var tools = new Tools();

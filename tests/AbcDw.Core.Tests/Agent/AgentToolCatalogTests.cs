@@ -238,4 +238,111 @@ public sealed class AgentToolCatalogTests
         var list = AgentToolCatalog.Tools.Single(tool => tool.Name == AgentToolCatalog.ListTool);
         Assert.Contains("In a chat in auto mode it is carried out at once.", list.Description);
     }
+
+    // What a chat read of its tools, and what is listed now
+
+    /// <summary>The catalogue as a later version of AbcDw has it: a tool says more of itself, and there is one more.</summary>
+    private static readonly AgentToolCatalog Later = new(
+        [
+            new AgentToolArea("reference_data", "Reference data: small tables."),
+            new AgentToolArea("administration", "How the deployment is set up."),
+        ],
+        [
+            Tool("reference_list", "reference_data", UserRole.Consumer, """{"type":"object","properties":{},"additionalProperties":false}"""),
+            Tool("reference_rows", "reference_data", UserRole.Consumer, details: "A filter is written column:operator:value, and several are joined by a comma."),
+            Tool("reference_drop", "reference_data", UserRole.Engineer),
+            Tool("user_list", "administration", UserRole.Engineer, """{"type":"object","properties":{},"additionalProperties":false}"""),
+            Tool("user_add", "administration", UserRole.Administrator),
+            Tool("user_remove", "administration", UserRole.Administrator),
+        ]);
+
+    /// <summary>An answer of the agent that lists, and the message that answers it, as a chat holds them.</summary>
+    private static AgentMessage[] Listed(string id, string input, string answered, bool isWrong = false) =>
+    [
+        new()
+        {
+            Role = AgentMessageRole.Agent,
+            Parts = [new AgentToolCall(id, AgentToolCatalog.ListTool, input)],
+            Origin = new AgentMessageOrigin(AgentProviderKind.Claude, "claude-opus-5-5"),
+        },
+        new() { Role = AgentMessageRole.Tool, Parts = [new AgentToolResult(id, answered, isWrong)] },
+    ];
+
+    [Fact]
+    public void AListingAChatHoldsThatIsNoLongerWhatIsListedIsNamed()
+    {
+        const string data = """{"area":"reference_data"}""";
+        const string administration = """{"area":"administration"}""";
+
+        // A chat that listed nothing holds nothing that could have changed, and one that holds what is listed now is as it should be.
+        Assert.Empty(Later.ListedOtherwise(UserRole.Engineer, [AgentMessage.OfUser("Which references are there?")]));
+        AgentMessage[] current =
+        [
+            .. Listed("c1", "{}", Later.List(UserRole.Engineer)),
+            .. Listed("c2", data, Later.List(UserRole.Engineer, "reference_data")),
+        ];
+        Assert.Empty(Later.ListedOtherwise(UserRole.Engineer, current));
+
+        // What was listed by the version before: for an engineer the tools there are stayed the same, and one of them says more of itself.
+        AgentMessage[] before =
+        [
+            .. Listed("c1", "{}", Catalog.List(UserRole.Engineer)),
+            .. Listed("c2", data, Catalog.List(UserRole.Engineer, "reference_data")),
+            .. Listed("c3", administration, Catalog.List(UserRole.Engineer, "administration")),
+        ];
+        Assert.Equal(["reference_data"], Later.ListedOtherwise(UserRole.Engineer, before));
+
+        // For an administrator there is one more tool: the list of them is another, and so is the area it is in. Null stands for the list.
+        AgentMessage[] asAdministrator =
+        [
+            .. Listed("c1", "{}", Catalog.List(UserRole.Administrator)),
+            .. Listed("c2", administration, Catalog.List(UserRole.Administrator, "administration")),
+        ];
+        Assert.Equal([null, "administration"], Later.ListedOtherwise(UserRole.Administrator, asAdministrator));
+
+        // An area that was only listed by name, in the list of all of them, holds nothing that could have changed.
+        Assert.Empty(Later.ListedOtherwise(UserRole.Engineer, Listed("c1", "{}", Catalog.List(UserRole.Engineer))));
+
+        // The last listing of an area is what the chat goes by, however the area was written when it was asked for.
+        AgentMessage[] listedAgain = [.. before, .. Listed("c4", """{"area":" Reference Data "}""", Later.List(UserRole.Engineer, "reference_data"))];
+        Assert.Empty(Later.ListedOtherwise(UserRole.Engineer, listedAgain));
+        AgentMessage[] andBefore = [.. listedAgain, .. Listed("c5", data, Catalog.List(UserRole.Engineer, "reference_data"))];
+        Assert.Equal(["reference_data"], Later.ListedOtherwise(UserRole.Engineer, andBefore));
+
+        // A listing that was answered as wrong told the agent nothing of the tools.
+        Assert.Empty(Later.ListedOtherwise(UserRole.Engineer, Listed("c1", """{"area":"nothing"}""", "There is no area 'nothing'.", isWrong: true)));
+
+        // An ID a provider gave a listing and then another call: the result of that call is no listing.
+        AgentMessage[] sameId =
+        [
+            .. Listed("c1", data, Later.List(UserRole.Engineer, "reference_data")),
+            new()
+            {
+                Role = AgentMessageRole.Agent,
+                Parts = [new AgentToolCall("c1", AgentToolCatalog.UseTool, """{"tool":"reference_list"}""")],
+                Origin = new AgentMessageOrigin(AgentProviderKind.Claude, "claude-opus-5-5"),
+            },
+            new() { Role = AgentMessageRole.Tool, Parts = [new AgentToolResult("c1", """["countries"]""")] },
+        ];
+        Assert.Empty(Later.ListedOtherwise(UserRole.Engineer, sameId));
+    }
+
+    [Fact]
+    public void AUserWhoWasGivenAnotherRoleIsListedOtherwiseThanTheirChatRead()
+    {
+        // The chat listed everything as an engineer. Its user is a consumer now: the list is another, the tools for
+        // reference data are fewer, and for how the deployment is set up a consumer has none, so that area is no
+        // longer there. The areas there are come in the order they are listed, and those that are gone after them.
+        AgentMessage[] asEngineer =
+        [
+            .. Listed("c1", "{}", Catalog.List(UserRole.Engineer)),
+            .. Listed("c2", """{"area":"administration"}""", Catalog.List(UserRole.Engineer, "administration")),
+            .. Listed("c3", """{"area":"reference_data"}""", Catalog.List(UserRole.Engineer, "reference_data")),
+        ];
+        Assert.Empty(Catalog.ListedOtherwise(UserRole.Engineer, asEngineer));
+        Assert.Equal([null, "reference_data", "administration"], Catalog.ListedOtherwise(UserRole.Consumer, asEngineer));
+
+        // Given more, they are listed more.
+        Assert.Equal([null, "administration"], Catalog.ListedOtherwise(UserRole.Administrator, asEngineer));
+    }
 }

@@ -56,6 +56,11 @@ public sealed class ReportAgentToolApiTests(ApiFixture api) : AgentApiTests(api)
         var id = chat["id"]!.GetValue<Guid>();
 
         Assert.Contains("- Reports: what to show a person of the answers the semantic layer gives.", script.Requests[0].Instructions);
+        // Before it lists anything it is told that a report can be narrowed by whoever reads it, and that a path says what is narrowed.
+        Assert.Contains(
+            "It can declare parameters that whoever reads it sets, a period and a choice of entities of a population, each bound " +
+            "to queries by a path of fields, such as orders.lines.product, which says what of a row it narrows.",
+            script.Requests[0].Instructions);
         var listed = JsonNode.Parse(Assert.Single(Results(script.Requests[1])).Content)!["tools"]!.AsArray();
         Assert.Equal(
             [.. ReportReadingTools, .. ReportAskingTools, "report_save", "report_remove"],

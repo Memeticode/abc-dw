@@ -165,9 +165,7 @@ public sealed partial class AgentToolCatalog
         switch (call.Tool)
         {
             case ListTool:
-                // An area is taken as it is meant: "Reference data" is reference_data.
-                var asked = input["area"] is JsonValue named && named.TryGetValue<string>(out var text) ? text : null;
-                var area = asked?.Trim().ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
+                var area = AreaAsked(input, out var asked);
                 return area is not null && AreasFor(role).All(each => each.Name != area)
                     ? Wrong(call, $"There is no area '{asked}'. The areas are: {string.Join(", ", AreasFor(role).Select(each => each.Name))}.")
                     : new AgentToolResult(call.Id, List(role, area));
@@ -217,6 +215,74 @@ public sealed partial class AgentToolCatalog
             IsProposal = outcome.IsProposal,
             IsChange = outcome.IsChange,
         };
+    }
+
+    /// <summary>
+    /// Which of the listings a chat holds are no longer what is listed for a user of a role:
+    /// the name of every area the chat listed in full whose tools are listed otherwise now or
+    /// are no longer there, and null among them, first, where the list of the areas with the
+    /// names of their tools is another now. None where the chat listed nothing, or everything
+    /// it listed still holds.
+    /// </summary>
+    /// <remarks>
+    /// A chat lists its tools when it first needs them and goes by what it read from then on,
+    /// for as long as it lasts. What is listed is what this version of AbcDw has for the role
+    /// the user has now, so a listing in a chat stops holding when AbcDw is updated, and when
+    /// its user is given another role. Nothing else tells the agent: it would go on saying
+    /// that something cannot be done which can be by now. Of each listing the last one counts,
+    /// and one that was answered as wrong counts for nothing.
+    /// </remarks>
+    /// <param name="role">The role the user whose chat it is has now.</param>
+    /// <param name="messages">The messages of the chat that the agent is held to have read, in the order they were said.</param>
+    public IReadOnlyList<string?> ListedOtherwise(UserRole role, IEnumerable<AgentMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+
+        // What each listing was asked of, by the ID of its call, and what the last listing of each was answered with.
+        // The list of all areas is kept under no name, which no area has.
+        const string all = "";
+        var asked = new Dictionary<string, string>(StringComparer.Ordinal);
+        var read = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in messages.SelectMany(message => message.Parts))
+        {
+            switch (part)
+            {
+                case AgentToolCall { Tool: ListTool } call when TryReadInput(call.Input, out var input):
+                    asked[call.Id] = AreaAsked(input, out _) ?? all;
+                    break;
+                case AgentToolCall call:
+                    // An ID that a provider gave a listing is the ID of this call from here on.
+                    asked.Remove(call.Id);
+                    break;
+                case AgentToolResult { IsError: false } result when asked.TryGetValue(result.CallId, out var of):
+                    read[of] = result.Content;
+                    break;
+            }
+        }
+
+        var mine = AreasFor(role).Select(area => area.Name).ToArray();
+        var otherwise = new List<string?>();
+        if (read.TryGetValue(all, out var listed) && listed != List(role))
+        {
+            otherwise.Add(null);
+        }
+
+        // The areas there are, in the order they are listed, and after them those that are no longer there.
+        otherwise.AddRange(mine.Where(area => read.TryGetValue(area, out var then) && then != List(role, area)));
+        otherwise.AddRange(read.Keys.Where(area => area != all && !mine.Contains(area)).Order(StringComparer.Ordinal));
+        return otherwise;
+    }
+
+    /// <summary>
+    /// The area a call of the tool that lists asks for, as it is meant: "Reference data" is
+    /// reference_data. Null for a call that names none, which asks for all of them.
+    /// </summary>
+    /// <param name="input">What the tool was called with.</param>
+    /// <param name="asWritten">The area as the call wrote it, for saying that there is none of the name.</param>
+    private static string? AreaAsked(JsonObject input, out string? asWritten)
+    {
+        asWritten = input["area"] is JsonValue named && named.TryGetValue<string>(out var text) ? text : null;
+        return asWritten?.Trim().ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
     }
 
     /// <summary>What the tool that lists says for a user of a role: every area with the names of its tools, or one area in full.</summary>
